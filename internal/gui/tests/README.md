@@ -1318,6 +1318,13 @@ opened again with the heights known, no card in sight may move. All five
 languages, 1100px and 420px, Chromium and WebKit; the API is faked.
 `MAGPIE_ASSETS` selects older assets for the failing comparison.
 
+`usage-quota-head-fit.test.cjs` checks Usage's Allowances head at 900px and
+420px on desktop, in all five languages and both engines, with a single
+DeepSeek balance card and with Used/Left present (#8175). The Cards/Table
+switch, Mask and the other controls stay in the window and take clicks, and
+the page, view and head do not scroll sideways. `MAGPIE_ASSETS` selects older
+assets for the failing comparison.
+
 `usage-sessions-agents-fit.test.cjs` checks Usage › Sessions with 15 agents
 (#929): the agent filter is a menu button like the model and folder ones, no
 segment per agent; at 860 and 560 wide nothing scrolls sideways and the three
@@ -2998,6 +3005,17 @@ apart. Its `ALLOW` leaves the Add sheet's partner tiles and the Usage rows
 to partner-tile-top and usage-row-logo-top, which hold a logo to its
 name's own letters. `SHOW=1` prints every pair; `PAGES`, `LANGS`, `WIDTHS` and
 `BROWSER` narrow a run.
+
+`settings-name-centre.test.cjs` holds the other side of that rule
+(selenoskia on X, 11-30): a row with no icon keeps its words centred. In
+Settings a row's line rests out of sight, so its name is one line beside a
+taller control, and held at the top it sat 4.4px high (Allowances' Menu bar
+cost, Allowance display, Currency, Number units; Tracing's rows by a rule
+of their own) while rows with no line were level. It opens every tab
+Settings shows, in Chromium and WebKit, all five languages, at 1100px and
+420px, and names each row whose one-line name is more than 1px off the
+middle of its box inside its padding. `MAGPIE_ASSETS` runs it at older
+assets.
 
 ## Requests' In without the cache
 
