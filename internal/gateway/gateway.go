@@ -2466,8 +2466,10 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 	// function (nameless_calls.go)
 	body = toolBlocksPaired(namelessBlocksOut(body))
 	named := unprefixed(model)
+	stood := false // put on another model, as serve says it moved it
 	if m := claudeTierStandIn(r, agentOf(r), model); m != "" {
 		model = m // counted on the model the request will go to
+		stood = true
 	}
 	model, _ = askedAt(model) // counted as the model, whatever its effort
 	id := unprefixed(model)
@@ -2482,18 +2484,23 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request) {
 	}
 	if pick.Moved() {
 		id = pick.To
+		stood = true
 	}
 	p, model, ok := provider.Resolve(id)
 	// a gateway key held to some models (#882) counts no tokens on one it
 	// may not use, as it would be refused serving it
-	if countHeld(w, r, provider.Anthropic, id) {
+	askedName := named
+	if stood {
+		askedName = id
+	}
+	if countHeld(w, r, provider.Anthropic, id, askedName) {
 		return
 	}
 	// a routing group held to some accounts counts on one of them, or
 	// the local estimate says the count, as for a key's (countOn)
 	r = heldByGroupAt(r, id)
 	// nor on one the user disabled (#1867)
-	if countOff(w, provider.Anthropic, id) {
+	if countOff(w, r, provider.Anthropic, id) {
 		return
 	}
 	// nor on a decision model or a group of them, which hold no
@@ -2611,7 +2618,7 @@ func (s *Server) countOn(w http.ResponseWriter, r *http.Request, p provider.Prov
 					continue
 				}
 			}
-			writeError(w, provider.Anthropic, 502, c.p.Name+": "+err.Error())
+			writeError(w, provider.Anthropic, 502, nameOnce(c.p, err.Error()))
 			return
 		}
 		if res.StatusCode >= 400 {
@@ -2839,10 +2846,10 @@ func (s *Server) gemini(w http.ResponseWriter, r *http.Request) {
 	case "countTokens":
 		// a gateway key held to some models (#882) counts no tokens on one
 		// it may not use, as it would be refused serving it
-		if countHeld(w, r, provider.Gemini, model) {
+		if countHeld(w, r, provider.Gemini, model, model) {
 			return
 		}
-		if countOff(w, provider.Gemini, model) { // nor a disabled one (#1867)
+		if countOff(w, r, provider.Gemini, model) { // nor a disabled one (#1867)
 			return
 		}
 		s.geminiCount(w, model, body)
@@ -3229,7 +3236,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// left goes on without the rest (provider.membersIn)
 	if msg, off := idOff(asked); off {
 		call.Status, call.Error = 403, "model disabled"
-		writeError(w, from, 403, msg)
+		writeError(w, from, 403, toldOff(r, asked, msg))
 		turnedAway()
 		return
 	}
@@ -3238,30 +3245,34 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	}
 	if !ok {
 		call.Status, call.Error = 404, "unknown model"
-		if off, isOff := provider.SwitchedOff(asked); isOff {
+		// how a provider or group the gateway key wasn't given stands is
+		// not its to read: such a key is told magpie knows no such model,
+		// with only the models it may use (aiandcloud on X)
+		told := nameTold(r, asked)
+		if off, isOff := provider.SwitchedOff(asked); isOff && told {
 			call.Error = "provider switched off"
 			writeError(w, from, 404, switchedOff(off, call.Model))
 			turnedAway()
 			return
 		}
-		msg := unknownModel(call.Model, "")
+		msg := unknownModel(r, call.Model, "")
 		if moved != nil && asked != call.Model {
 			// magpie put it on another model (Claude Desktop's moves), and
 			// that one is gone: name it, not the one the client asked for,
 			// which magpie serves (#6719: "magpie knows no model X; did
 			// you mean X?")
-			msg = unknownModel(asked, fmt.Sprintf(" (magpie sent this request for %q there)", call.Model))
+			msg = unknownModel(r, asked, fmt.Sprintf(" (magpie sent this request for %q there)", call.Model))
 		}
-		if g, ok := provider.DisabledGroup(asked); ok {
+		if g, ok := provider.DisabledGroup(asked); ok && told {
 			call.Error = "group switched off"
 			msg = fmt.Sprintf("the routing group %s is switched off in Magpie, so %q is not served; switch it on again on Magpie's Routing page to use it", g.Name, call.Model)
-		} else if g, _, ok := provider.FindGroup(asked); ok && g.Decides() {
+		} else if g, _, ok := provider.FindGroup(asked); ok && g.Decides() && told {
 			// a group of decision models answers System One, not this
 			call.Status, call.Error = 400, "a decision group"
 			writeError(w, from, 400, decisionGroupRefused(g))
 			turnedAway()
 			return
-		} else if g, ok := emptyGroup(asked); ok {
+		} else if g, ok := emptyGroup(asked); ok && told {
 			// a group of its own with nothing in it now — its patterns
 			// match no model served (#766) — said so, not the whole list
 			msg = emptyGroupError(g)
@@ -3348,6 +3359,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			checked = g.Ref()
 		}
 		st, msg := keyModelRefusal(w, keyWho, checked)
+		if st == http.StatusForbidden && !(isGroup && groupBarred(keyWho, g)) && moved == nil && checked != call.Model {
+			// a model no stand-in moved is named as the client sent it,
+			// a bare id, an alias or auto/<model>: the provider magpie
+			// found it at is not the key's to learn (aiandcloud on X)
+			msg = keyModelError(keyWho, call.Model)
+		}
 		call.Status, call.Error = st, "model not allowed for the gateway key"
 		if st == http.StatusTooManyRequests {
 			call.Error, call.Usage.ErrType = msg, "gateway_key_limit"
@@ -4024,7 +4041,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		capture.tools = tools
 	}
 	tierAsked := bodyTier(from, body) // the service tier the client asked for (#1784)
-	tr := s.trace.beginFor(r, Route{turn: turn, dirOf: dirOf(from, plain), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, call.Agent), TitleLink: link, Pinned: pinnedName(pin), Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, body), LastConvs: dshLastConvs(call.Agent, body), ParentSession: titleParentSession(r.Header, metadata, call.Kind), Kind: call.Kind, For: call.For, Model: call.Model, Effort: requestEffort(from, body), Tier: tierAsked, Provider: p.ID, Group: group, Rule: hit, Nested: nested, SealedTask: sealedTask, LeadAccount: leadAccount, Compaction: compactionWho(checkpoint), Subagent: subagent, Moved: moved, SubagentEffort: subagentEffort, Sub: subOf(r.Header), SubagentID: subagentID, Affinity: shown, Order: pl.order, Left: append(slices.Clip(pl.left), smallW...)})
+	tr := s.trace.beginFor(r, Route{turn: turn, dirOf: dirOf(from, plain), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, call.Agent), TitleLink: link, Pinned: pinnedName(pin), Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, call.Agent, plain, body), LastConvs: dshLastConvs(call.Agent, body), ParentSession: titleParentSession(r.Header, metadata, call.Kind), Kind: call.Kind, For: call.For, Model: call.Model, Effort: requestEffort(from, body), Tier: tierAsked, Provider: p.ID, Group: group, Rule: hit, Nested: nested, SealedTask: sealedTask, LeadAccount: leadAccount, Compaction: compactionWho(checkpoint), Subagent: subagent, Moved: moved, SubagentEffort: subagentEffort, Sub: subOf(r.Header), SubagentID: subagentID, Affinity: shown, Order: pl.order, Left: append(slices.Clip(pl.left), smallW...)})
 	if watched != nil {
 		watched.routeID = tr.ID
 	}
@@ -5097,7 +5114,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			}
 		}
 		if hw.failure != 0 { // the stream failed before any of it was sent
-			call.Status, call.Error = hw.failure, c.p.Name+": "+hw.failMsg
+			call.Status, call.Error = hw.failure, nameOnce(c.p, hw.failMsg)
 			if hw.turnedAway {
 				// Antigravity's refusal said as the stream's error event:
 				// its words, and why, as its 429 is told (#1425)
@@ -6632,7 +6649,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 		// further, and as a request that never left, nobody rests for it
 		// and the next member is asked
 		if err := egress.Hold(r.Context(), claudeProxy(r.Context())); err != nil {
-			msg := p.Name + ": " + err.Error()
+			msg := nameOnce(p, err.Error())
 			return writeError(w, from, http.StatusBadGateway, msg), msg
 		}
 		return s.serveClaudeSubscription(w, r, from, p, model, body, &call.Usage)
@@ -6644,7 +6661,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 		r = r.WithContext(provider.WithAutoPrompt(r.Context(), lastUserText(from, body)))
 	}
 	if ctx, m, err := p.ResolveAuto(r.Context(), model); err != nil {
-		msg := p.Name + ": " + err.Error()
+		msg := nameOnce(p, err.Error())
 		return writeError(w, from, 502, msg), msg
 	} else if m != model {
 		r, model = r.WithContext(ctx), m
@@ -6717,7 +6734,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 		// the Chat API usable puts first, where the picture came at the
 		// model's default size (#3820); any other goes to the first API
 		// usable gives
-		if gjson.GetBytes(body, "generationConfig.imageConfig").IsObject() {
+		if topGet(body, "generationConfig").Get("imageConfig").IsObject() {
 			ownAPI = true
 		}
 	}
@@ -7043,6 +7060,9 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	body = geminiTypes(body, copilotGemini(p, body))
 	body = kimiLockedSampling(p, to, body)
 	body = clinePin(p, to, body)
+	// the upstream provider the user picked for the model at OpenRouter
+	// (openrouter_upstream.go)
+	body = openRouterUpstream(ctx, p, to, path, body)
 	body = codexImagesFit(p, to, body)
 	// no more images than the model refused more over (image_cap.go)
 	body = s.withinImageCap(p, to, path, body)
@@ -7115,7 +7135,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		body = thinkingOffAsTaken(body, path)
 		body = samplingAsTaken(body, path)
 		asked := askedBetas(in)
-		if gjson.GetBytes(body, "speed").String() == "fast" && provider.HostOf(p.Base(to)) == "api.anthropic.com" {
+		if topGet(body, "speed").String() == "fast" && provider.HostOf(p.Base(to)) == "api.anthropic.com" {
 			asked = append(slices.Clone(asked), claudeFastBeta) // a group's member sent fast
 		}
 		// auto mode's review goes to Claude alone (automode.go)
@@ -7173,7 +7193,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		path, body = at, b
 	}
 	base := p.Base(to)
-	zenFree := p.IsOpenCode() && p.OpenCodeFree(gjson.GetBytes(body, "model").String())
+	zenFree := p.IsOpenCode() && p.OpenCodeFree(topGet(body, "model").String())
 	if zenFree {
 		// Zen's free tier answers at OpenCode 2's paths alone (zenfree.go)
 		base = provider.OpenCodeFreeURL(base, to)
@@ -7181,7 +7201,7 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 	if mantleRoutes(p, to) {
 		// Bedrock Mantle serves each model under /v1 or /openai/v1
 		// (mantle.go)
-		m := gjson.GetBytes(body, "model").String()
+		m := topGet(body, "model").String()
 		base = provider.MantleBase(base, m, !s.fits(p.ID, mantleRouteKey(m), to))
 	}
 	// a Mistral Vibe key's completion said to be Vibe's, as Vibe sends it,
@@ -7582,12 +7602,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// once, unless it was asked for little (#2972)
 	capped := 0
 	if proto == provider.Chat || proto == provider.Anthropic {
-		capped = int(gjson.GetBytes(body, "max_tokens").Int())
+		capped = int(topGet(body, "max_tokens").Int())
 		if capped == 0 && proto == provider.Chat {
-			capped = int(gjson.GetBytes(body, "max_completion_tokens").Int())
+			capped = int(topGet(body, "max_completion_tokens").Int())
 		}
 	} else if proto == provider.Responses {
-		capped = int(gjson.GetBytes(body, "max_output_tokens").Int())
+		capped = int(topGet(body, "max_output_tokens").Int())
 	}
 	// a relay's effort family goes as the id of the effort asked
 	// (effort_variants.go); any other model as magpie knows it
@@ -7612,7 +7632,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// response.compaction (responses_compact.go, #7285)
 	byTrigger := proto == provider.Responses && unaryCompact(r) && compactsByTrigger(p)
 	if gathers(p, proto, body) || byTrigger {
-		gather = &gathered{h: http.Header{}, status: http.StatusOK, capped: int(gjson.GetBytes(body, "max_output_tokens").Int())}
+		gather = &gathered{h: http.Header{}, status: http.StatusOK, capped: int(topGet(body, "max_output_tokens").Int())}
 		if byTrigger {
 			gather.compact, gather.kept = true, compactKept(body)
 			body = withCompactionTrigger(body)
@@ -7971,7 +7991,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	}
 	res, err := s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header)
 	if err != nil {
-		return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+		return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 	}
 	if res.StatusCode == http.StatusBadRequest && (proto == provider.Chat || proto == provider.Gemini) && (signaturesReach(p, proto, upstream) || proto == provider.Chat && bodyHasBytes(body, thoughtSignatureField)) {
 		// a signature Google won't take (signatureRefused), one given
@@ -7996,7 +8016,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			if !bytes.Equal(bare, body) {
 				body = bare
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 			}
 		}
@@ -8026,12 +8046,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				remote.refused()
 			}
 			if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 		}
 	}
 	if a := prevAskOf(r.Context()); delta && remote == nil && res.StatusCode == http.StatusOK && a != nil && a.upstreamID != "" &&
-		prevRelay(p) && gjson.GetBytes(body, "previous_response_id").String() == a.upstreamID && !prevEchoed(res, a.upstreamID) {
+		prevRelay(p) && topGet(body, "previous_response_id").String() == a.upstreamID && !prevEchoed(res, a.upstreamID) {
 		// a relay that answered the new input alone without saying it
 		// followed the response named: dropped, the conversation lost,
 		// so it is asked again whole (prevRelay)
@@ -8039,7 +8059,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		prevDeltaIgnored(p, "answered a turn without naming the response it followed")
 		body = sentWhole
 		if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-			return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+			return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 		}
 	}
 	if proto == provider.Responses {
@@ -8085,7 +8105,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		}
 		body = nb
 		if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-			return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+			return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 		}
 		if res.StatusCode < 400 {
 			s.markUnfit(p.ID, mark, proto)
@@ -8102,7 +8122,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		if nb, names, toolless := withHistoryTools(proto, body); len(names) > 0 && refusesHistoryTools(b, names, toolless) {
 			body = nb
 			if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 			if res.StatusCode < 400 {
 				s.markUnfit(p.ID, historyToolsRefused, proto)
@@ -8126,7 +8146,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, clientSearchRefused)
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8140,7 +8160,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, additionalToolsItem)
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8189,7 +8209,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, prefillRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8201,7 +8221,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, rootUnionRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8213,7 +8233,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, toolStrictRefused)
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8227,7 +8247,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 					refused = append(refused, passthroughRefused(f))
 					body = nb
 					if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-						return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+						return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 					}
 					continue
 				}
@@ -8242,7 +8262,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, reasoningTextRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8260,7 +8280,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, bareReasoningRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8275,7 +8295,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, idlessReasoningRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8290,7 +8310,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, citationOffsetRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8304,7 +8324,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				refused = append(refused, itemIDsRefused(model))
 				body = nb
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 				continue
 			}
@@ -8323,7 +8343,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			refused = append(refused, imageToolRefused)
 			body = nb
 			if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 			continue
 		}
@@ -8334,7 +8354,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		}
 		body = withoutMessageReasoning(body, ms)
 		if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(body), r.Header); err != nil {
-			return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+			return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 		}
 	}
 	if res.StatusCode < 400 {
@@ -8361,13 +8381,13 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			s.markUnfit(p.ID, refused, proto)
 			offRetried = true
 			if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(withBodyEffort(proto, body, onEffort(p, model))), r.Header); err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 		} else if proto == provider.Chat && mandatoryReasoning.Match(b) {
 			if nb, ok := withoutReasoningOff(body); ok {
 				offRetried = true
 				if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(nb), r.Header); err != nil {
-					return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+					return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 				}
 			}
 		}
@@ -8386,7 +8406,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 				s.markUnfit(p.ID, offRefused(model), proto)
 			}
 			if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(withModelEffort(proto, body, model, onEffort(p, model), p.Efforts(model))), r.Header); err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 		}
 	}
@@ -8399,7 +8419,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		if toolsWithoutEffort.Match(b) && !s.servesElsewhere(p, model, proto) && !s.turnedAway(p, model, "none", proto) {
 			off, err := s.forward(r.Context(), p, proto, path, p.Prepare(withBodyEffort(proto, body, "none")), r.Header)
 			if err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 			ob, _ := io.ReadAll(io.LimitReader(off.Body, 1<<20))
 			off.Body.Close()
@@ -8428,12 +8448,12 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		// between_tools in place of disabled (#1454)
 		if nb, ok := withBetweenTools(body); ok && asksBetweenTools.Match(b) {
 			if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(nb), r.Header); err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 		} else if nb, ok := withoutThinkingOff(body); ok && refusesThinkingOff(b) {
 			s.markUnfit(p.ID, offRefused(model), proto)
 			if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(nb), r.Header); err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 		} else if nb, ok := withThinkingEnabled(body); ok && thinkingNeededRefusal.Match(b) {
 			// thinking left out or off, turned away by an upstream that
@@ -8442,13 +8462,13 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			// from then on
 			s.markThinkingNeeded(p, proto, model, upstream)
 			if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(nb), r.Header); err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 		} else if nb, ok := withoutSampling(body); ok && samplingDeprecated.Match(b) {
 			// a Claude by a name samplingAsTaken doesn't know refusing
 			// temperature, top_p or top_k (#1454)
 			if res, err = s.forward(r.Context(), p, proto, path, p.Prepare(nb), r.Header); err != nil {
-				return writeError(w, proto, 502, p.Name+": "+err.Error()), err.Error(), true
+				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
 			}
 		}
 	}
@@ -10134,7 +10154,7 @@ func mistralAffinity(p provider.Provider, in http.Header, session string) string
 // or the user's extraBody, is the one kept. A body with no conversation to
 // name gets none.
 func withMistralCacheKey(p provider.Provider, in http.Header, body []byte) []byte {
-	if !isMistral(p) || !ownCacheKey(p) || gjson.GetBytes(body, cacheKeyField).Exists() {
+	if !isMistral(p) || !ownCacheKey(p) || topGet(body, cacheKeyField).Exists() {
 		return body
 	}
 	id := cmp.Or(sessionOf(in), conversationID(in, body))
@@ -10701,7 +10721,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	}
 	res, actual, err := s.forwardTranslated(r.Context(), p, to, request, model, r.Header)
 	if err != nil {
-		return writeError(w, from, 502, p.Name+": "+err.Error()), err.Error()
+		return writeError(w, from, 502, nameOnce(p, err.Error())), err.Error()
 	}
 	defer res.Body.Close()
 	u.RequestID = requestID(res.Header)
@@ -10778,7 +10798,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 	held()
 	if err != nil {
 		// a partial answer is not an answer
-		msg := p.Name + ": " + err.Error()
+		msg := nameOnce(p, err.Error())
 		return writeError(w, from, 502, msg), msg
 	}
 	// a reply the vendor refused part way is no answer either: handed
@@ -10799,7 +10819,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 			said += " — " + antigravityHint(request.System)
 			u.ErrType = turnedAwayErrType
 		}
-		if code := gjson.GetBytes(col.errSaid, "error.code").String(); code != "" {
+		if code := topGet(col.errSaid, "error").Get("code").String(); code != "" {
 			e, _ := json.Marshal(map[string]string{"code": code, "message": col.err})
 			if note, ok := policyRefusal(e); ok {
 				// the safety filter's: said beside the error, which loses
@@ -10814,7 +10834,7 @@ func (s *Server) translate(w http.ResponseWriter, r *http.Request, p provider.Pr
 		// the vendor failing, with the status its words would have come
 		// with: a minute limit in a 200 stream is a 429, not a 502
 		resetsOn(w, col.errResets)
-		return writeVendorError(w, from, cmp.Or(col.errStatus, streamStatus(said)), p.Name+": "+said, col.errSaid), said
+		return writeVendorError(w, from, cmp.Or(col.errStatus, streamStatus(said)), nameOnce(p, said), col.errSaid), said
 	}
 	if col.err == "" && !ended && saysItsEnd(p, actual, model) && r.Context().Err() == nil && endsAtProbeCap(actual, request.MaxTokens, spent) {
 		// a short probe's reply that stopped at its own small limit with
@@ -11488,7 +11508,7 @@ func modelOf(body []byte) string {
 // Claude Code in (packy) takes a body with its fields sorted and its < and >
 // escaped, as re-encoding leaves it, for one tampered with (#179).
 func rewriteModel(body []byte, model string) []byte {
-	v := gjson.GetBytes(body, "model")
+	v := topGet(body, "model")
 	if v.Type == gjson.String && v.Str == model {
 		return body
 	}
@@ -12572,7 +12592,7 @@ func writeError(w http.ResponseWriter, proto provider.Protocol, status int, msg 
 // (magpie-releases#18) reaches the agent as the backend said it.
 func writeVendorError(w http.ResponseWriter, proto provider.Protocol, status int, msg string, body []byte) int {
 	var code, param any
-	if e := gjson.GetBytes(body, "error"); e.IsObject() {
+	if e := topGet(body, "error"); e.IsObject() {
 		if c := e.Get("code"); c.Type == gjson.String && c.String() != "" {
 			code = c.String()
 		}

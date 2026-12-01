@@ -1279,7 +1279,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 			user = on.Account.User
 		}
 		window := cmp.Or(provider.CodexWindow(user, model), catalog.ContextOf(model))
-		tr = s.trace.beginFor(r, Route{turn: turn, window: window, dirOf: dirOf(provider.Responses, body), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, callerOf(r).agent), imageProvider: imageProvider, TitleLink: link, Time: start, Agent: callerOf(r).agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, body), ParentSession: titleParentSession(r.Header, metadata, kind), Kind: kind, Model: model, Effort: effort, Tier: tier, Provider: "openai", Subagent: subagentPickOf(r),
+		tr = s.trace.beginFor(r, Route{turn: turn, window: window, dirOf: dirOf(provider.Responses, body), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, callerOf(r).agent), imageProvider: imageProvider, TitleLink: link, Time: start, Agent: callerOf(r).agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, callerOf(r).agent, body, body), ParentSession: titleParentSession(r.Header, metadata, kind), Kind: kind, Model: model, Effort: effort, Tier: tier, Provider: "openai", Subagent: subagentPickOf(r),
 			Order: []Weighed{seat}, Tries: []Try{{ID: seat.ID, Model: model, Effort: effort, Tier: tier, Start: start}}})
 		noteChecked(r, sentWhole, maskedHits)
 		if m := noteMasked(r, "chat", maskedHits, sentOf(maskedHits, body), tr.ID, "openai", model); m != nil {
@@ -4656,6 +4656,9 @@ func localSummary(body []byte, why string) string {
 	last := ""
 	for _, it := range items {
 		role, text := itemText(it)
+		if role == "user" {
+			text = itemUserWords(it, text)
+		}
 		text = strings.TrimSpace(text)
 		switch {
 		case text == "" || text == codexCompactPrompt:
@@ -4683,6 +4686,34 @@ func localSummary(body []byte, why string) string {
 		b.WriteString("\n## The last reply\n\n" + last + "\n")
 	}
 	return b.String()
+}
+
+// itemUserWords is what the user said in a user message, part by part
+// (userWords): the context Codex puts in as the user (AGENTS.md, the
+// environment, a turn aborted) is left out, as Codex's own local
+// compaction leaves it out (collect_user_messages) and puts it back after
+// the compaction; a summary holding it carries it twice, and a large
+// AGENTS.md takes the room of what the user asked (plugins#1414). A
+// summary before this one is kept. A subagent's task, an agent_message,
+// is kept as it is.
+func itemUserWords(it map[string]any, text string) string {
+	if s, _ := it["type"].(string); s != "message" && s != "" {
+		return text
+	}
+	ps, ok := it["content"].([]any)
+	if !ok {
+		return userWords(text)
+	}
+	var said []string
+	for _, p := range ps {
+		m, _ := p.(map[string]any)
+		if t, _ := m["text"].(string); t != "" {
+			if w := userWords(t); w != "" {
+				said = append(said, w)
+			}
+		}
+	}
+	return strings.Join(said, "\n")
 }
 
 type compactOutput struct {

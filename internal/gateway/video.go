@@ -1142,7 +1142,7 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 		p, model, ok = bareVideomaker(f.Model)
 	}
 	if !ok {
-		if off, isOff := provider.SwitchedOff(f.Model); isOff {
+		if off, isOff := provider.SwitchedOff(f.Model); isOff && nameTold(r, f.Model) {
 			fail(404, switchedOff(off, f.Model))
 			return
 		}
@@ -1758,7 +1758,7 @@ func (s *Server) remoteVideoContent(ctx context.Context, w http.ResponseWriter, 
 		if !ok {
 			said = vendorMessage(b)
 		}
-		writeError(w, provider.Chat, res.StatusCode, p.Name+": "+said)
+		writeError(w, provider.Chat, res.StatusCode, nameOnce(p, said))
 		return
 	}
 	w.Header().Set("Content-Type", cmp.Or(res.Header.Get("Content-Type"), "video/mp4"))
