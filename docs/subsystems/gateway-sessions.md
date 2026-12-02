@@ -559,7 +559,10 @@ choice and the agents found (`sessions.Found`, by a stat of each agent's
 folder, nothing in it read; WSL distros are not looked into, Allow all
 covers them), and `sessions/manage` carries the same as `reads`. While
 `asked` is false the Sessions page shows the consent (`consentCard` in
-the sessions plugin): each agent found with a switch, off; Allow selected
+the sessions plugin, a card as wide as the gateway conversations card,
+which shows beside it since manage lists gateway sessions before any
+agent is read): each agent found a chip with its own switch, off, in a
+wrapping row, the buttons under it; Allow selected
 saves `all: false` with each agent picked or not, Allow all `all: true`.
 A choice with `all` false reads no agent it doesn't name. An agent off
 and found here is `new` in `found` unless it was turned off on its own:
@@ -569,8 +572,9 @@ Privacy row, `magpie sessions read off <agent>`) records it in
 agent found after the first choice, and one left off in that choice's
 list (Antigravity 2.0 beside agy CLI: baysonfox on X, whose app calls
 made without magpie were counted nowhere), are asked about once more:
-on the Sessions page (`laterCard`: Show their sessions sends each
-`true`, Keep off `false`) and above Usage › Requests' rows (`readsLater`
+on the Sessions page (`laterCard`, a card as wide as the gateway
+conversations card under it, its agents a wrapping row of chips beside
+the buttons: Show their sessions sends each `true`, Keep off `false`) and above Usage › Requests' rows (`readsLater`
 in the usage plugin's `page.js`: Count / Don't count, the same posts).
 An agent turned off in Settings before `kept` existed has no entry and
 is asked once (`TestSessionReadsUncheckedAgentAskedAgain`,
@@ -621,7 +625,16 @@ The stats' `keys` name these sessions too (`MergeExternalStats`), since
 Usage › Sessions lists only the keys it is given (linkaww on Discord: a
 Docker magpie in gateway mode listed almost none;
 `TestGatewayStatsNameTheGatewaySessions`,
-`TestGatewayModeStatsNameTheGatewaySessions`). Usage › Context's Tuned for
+`TestGatewayModeStatsNameTheGatewaySessions`). The stats are kept per
+range and read again behind once 10 s old (`statsForGen`), but the
+gateway's part follows the usage log at once: each range keeps its native
+stats, native keys and the log's version they were merged at
+(`statsBase`), and an ask after a call was written merges the gateway's
+sessions again onto them before answering (`gatewayNow`). Before, a new
+gateway session was in `/api/sessions` but not in the kept keys, so the
+page left it out until a later poll, and a Reload within seconds found
+nothing new (gakiclin1 on X: Requests kept updating, Sessions didn't;
+`TestStatsNameANewGatewaySessionAtOnce`). Usage › Context's Tuned for
 you is left out (`/api/tune` says `gateway: true`, and Use and Undo are
 refused): it replays this computer's agent files, so it said Claude Code
 made 0 requests (`TestTuneInGatewayModeIsLeftOut`,
@@ -750,6 +763,29 @@ memory learning passed every Hermes session over (CFK on Discord).
 Read only, no resume or delete. Tests: `TestHermesTranscript` (Hermes's
 own CREATE statements, schema 31, and row encodings; no real Hermes
 conversation was read), `TestHermesSessionsRead` in memdistill.
+
+ZCode keeps its CLI sessions in OpenCode's tables in
+`~/.zcode/cli/db/db.sqlite`, and a session's path is that database and
+`#` its id. Since #8032 (nonamelane) what was said is read from its rows
+(`zcodeTranscriptRows`, in `transcript_zcode.go`). The store is opened by
+`zcodeFileOf` for an entry `<ZCode's db>#<id>` only, never another path an
+entry names, and without the listing's `COUNT` join over every message
+(seconds on a large database); a session no longer in the database has no
+transcript. A message's id is its row's, not its JSON's. Rows are read in
+ZCode's `sequence` and then `rowid` order: a fork or side chat copies the
+original rows with their first timestamps after its own, so time order
+would put them out of place; a database without `sequence` falls back to
+`rowid`. A user text part whose `semantics.origin` is not `real_user`
+(`agent_runtime`, `system`) is context, not said, so search and memory
+learning skip it; a synthetic part is dropped. A row that doesn't parse,
+or a part over 8 MiB, is skipped and the rest is read. Before, ZCode had no
+transcript, so Show conversation, search and memory learning passed every
+ZCode session over (an X report). Read only. Tests: `TestTranscriptZCode`,
+`TestZCodeTranscriptSearches`, `TestZCodeTranscriptWithoutSequence`,
+`TestZCodeTranscriptSkipsBadRows`, `TestZCodeTranscriptSkipsOversizedPart`,
+`TestHasTranscriptZCode`, `TestZCodeFileOfDoesNotJoin`,
+`TestZCodeFileOfOnlyItsDB` (ZCode 0.2's schema as the reporter gave it; no
+real ZCode conversation was read), `TestZCodeSessionsRead` in memdistill.
 
 ## Local Gateway Conversation Recording
 
@@ -1240,6 +1276,12 @@ out, so it never leaves this computer. CSV export, OTel and middleware
 points name their columns and don't carry it. `rowText` packs it, or the
 ledger's cache reads it back empty
 (`TestUsageRowsKeepTheClientsAddress`, `TestClientIPKeptHereNotShared`).
+Beside it, `Record.ClientFwd` keeps the client a proxy said it passed on
+(`clientFwd`, a forwarding header's address; justforlxz on X, magpie in a
+cluster behind an ingress). It is only shown, on the request's page as
+"192.168.50.5 via 10.42.0.7" with "as the proxy reported it" under the
+pointer, and is kept and left out wherever `ClientIP` is. Adding it to
+`rowText` re-keys the request cache, so every ledger rebuilds it once.
 A held key is refused (`refuseHeld`, 403 `provider.KeyHeldCode`) the
 quotas, their history, kept cards and refresh, and `/v1/magpie/concurrency`
 (#1981); `/v1/magpie/route` tells it only routes whose `callerKey` is its
@@ -1966,8 +2008,10 @@ for the session) and `start`/`last`; its file is never sent.
   (task tool, opencode 2.0.25), and a default `Child session - <time>` is no
   title. OpenCode 2 names the agent in `session_v2.agent` (2.0.29), which
   is the kind when set, the title's `@<agent>` otherwise (`ocV2DB.agent`,
-  kept once found; #2290). ZCode shares the parser but has no transcript,
-  so lists none.
+  kept once found; #2290). ZCode shares the parser and, since #8032, has a
+  transcript, but its child sessions are not listed as subagents yet
+  (`subagentsOf` has no ZCode case; #4505).
+
 - Kimi Code: each `agents/agent-<n>/wire.jsonl`. 1.5's `subagent.spawned`
   record, written in the starting agent's wire, gives `subagentName`,
   `description` and `parentAgentId` (`kimiWireOf`, read again only when the
