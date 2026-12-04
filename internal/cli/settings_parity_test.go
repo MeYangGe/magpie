@@ -347,6 +347,8 @@ var notYet = map[string]string{
 	"POST /api/settings/panel-art":               W,  // api.go: the tray panel's Artifacts tab, turned off from the tab's menu
 	"POST /api/settings/plain-names":             S2, // api.go
 	"POST /api/settings/plugin-checkin":          S2, // api.go
+	"POST /api/settings/relay-checkin":           S2, // api.go
+	"POST /api/settings/checkin-at":              S2, // api.go
 	"POST /api/settings/plugin-option":           S2, // api.go
 	"POST /api/settings/port":                    S2, // api.go
 	"POST /api/settings/qoder-checkin":           S2, // api.go
@@ -358,6 +360,7 @@ var notYet = map[string]string{
 	"POST /api/settings/redact-rule":             S2, // api.go
 	"POST /api/settings/redact-rules":            S2, // api.go
 	"POST /api/settings/reveal":                  W,  // api.go
+	"POST /api/settings/savings":                 S2, // api.go: what the routing groups saved, also turned off from a small card's ×
 	"POST /api/settings/search-all":              S2, // api.go
 	"POST /api/settings/search-keys":             S2, // api.go
 	"POST /api/settings/search-quota":            S2, // api.go
@@ -410,6 +413,8 @@ var notYet = map[string]string{
 	"GET /api/groups/savings":                    U,  // group_savings.go: what each group's routing saved in 7 days, on its Routing card
 	"POST /api/groups/draft":                     W,  // group_draft.go: Smart create's draft, shown with its routing preview and saved only on Allow; `magpie group` saves one
 	"GET /api/groups/draft":                      W,  // group_draft.go: how far a Smart create draft under way has got, polled while it waits
+	"GET /api/groups/saved":                      U,  // group_savings.go: what every group saved over a period, in the sidebar, the tray panel and over the Routing groups page
+	"GET /api/groups/saved/proof":                U,  // group_savings.go: how one group's saved figure was worked out, unfolded under its row on the Routing groups page
 	"GET /api/importapps":                        P,  // importapps.go
 	"GET /api/importapps/discovery":              P,  // importapps.go
 	"POST /api/importapps":                       P,  // importapps.go
@@ -469,6 +474,7 @@ var notYet = map[string]string{
 	"POST /api/library/rtk/upgrade":              L,  // library.go
 	"POST /api/library/share/{action}":           L,  // library_share.go: share, unshare, the market and likes; no command yet
 	"POST /api/library/skills/check":             L,  // library.go
+	"POST /api/library/plugins/check":            L,  // library.go: which plugins changed at their sources, for the page's Update available
 	"POST /api/library/skills/probe":             L,  // library.go
 	"GET /api/library/download":                  W,  // library.go: the bar of a download the window started
 	"POST /api/library/download/cancel":          W,  // library.go: that bar's x
@@ -502,6 +508,7 @@ var notYet = map[string]string{
 	"GET /api/plugin-pages":                      W,  // pluginpage.go
 	"GET /api/plugin-panels":                     W,  // pluginpage.go
 	"POST /api/plugin-pages/image":               W,  // pageimage.go
+	"POST /api/image":                            W,  // pageimage.go: the window's own pictures (Routing's savings card)
 	"POST /api/plugin-pages/arrange":             W,  // pluginpage.go: the sidebar's order of plugin pages, dragged
 	"POST /api/plugin-pages/options":             W,  // pluginpage.go
 	"POST /api/plugin-pages/read":                W,  // pluginpage.go
@@ -608,6 +615,7 @@ var notYet = map[string]string{
 	"POST /api/usage/deleted":                    U,  // usage.go
 	"POST /api/usage/minimax-checkin":            U,  // usage.go
 	"POST /api/usage/plugin-checkin":             U,  // usage.go
+	"POST /api/usage/relay-checkin":              U,  // usage.go
 	"POST /api/usage/qoder-checkin":              U,  // usage.go
 	"POST /api/usage/quotas/refresh":             U,  // usage.go
 	"POST /api/usage/requests/export":            U,  // usage.go

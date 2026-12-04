@@ -21,6 +21,7 @@ func TestSettingsSaveKeepsCorruptFile(t *testing.T) {
 		{"/api/settings", `{"theme":"light"}`},
 		{"/api/settings/quota-left", `{"on":true}`},
 		{"/api/settings/panel-art", `{"hidden":true}`},
+		{"/api/settings/savings", `{"on":false}`},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			h := t.TempDir()
@@ -124,6 +125,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		UltraPicks:           map[string][]string{"codex": {"p/n"}},
 		AgentEfforts:         map[string]string{"cursor-local": "high"},
 		PluginCheckins:       map[string]bool{"fakeco": true},
+		RelayCheckins:        map[string]bool{"relay": true},
+		CheckinAtOf:          map[string]string{"relay:relay": "07:30"},
 		PluginOptions:        map[string]map[string]bool{"fakeco": {"auto": true}},
 		CheckinOff:           []string{"workbuddy|u1"},
 		ModelNames:           map[string]string{"p/m": "Mine"},
@@ -169,6 +172,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		RequestArchiveMB:     2048,
 		GatewayConversations: true,
 		QuotaLeft:            true,
+		NoSavings:            true,
 		UsageOrder:           []string{"kimi", "codex"},
 		PluginPageOrder:      []string{"plugin-b", "plugin-a"},
 		PanelUsageHidden:     []string{"deepseek"},
@@ -264,6 +268,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	was.OnTop = true                                  // the title bar's pin, window/ontop
 	was.ImageResolution = "4K"                        // Settings > Images' Resolution row, sent by that row alone
 	was.Translate = "p/m"                             // Settings > Models' Advanced › Translation, sent by that row alone
+	was.GroupDraft = "p/d"                            // Settings > Models' Advanced › Group drafting and Smart create's "Drafted by", sent by those alone
 	was.RedactModelDir = "/Volumes/models"            // Privacy's Advanced › models folder, moved by its own route
 	was.RedactModelDevice = "1"                       // Privacy's Advanced › the GPU the model runs on, set by its own route
 	was.Name = "Tokyo box"                            // Network and sharing's Advanced › Name, sent by its own row alone

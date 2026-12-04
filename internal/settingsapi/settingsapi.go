@@ -28,7 +28,7 @@ import (
 // written.
 var Keys = []string{
 	// Appearance
-	"theme", "contrast", "accent", "colorblind", "reduceMotion", "noBird", "lang", "uiFont", "codeFont",
+	"theme", "contrast", "accent", "colorblind", "reduceMotion", "noBird", "noSavings", "lang", "uiFont", "codeFont",
 	// the tray, the Dock and this computer
 	"tray", "dock", "dockWindow", "dockNever", "lightweight", "gpuRendering", "keepAwake", "keepAwakeDisplay",
 	"noWSLAgents", "sessionTerminal", "signInLinkOnly", "quitNoAsk", "restoreOnQuit", "name",
@@ -46,7 +46,7 @@ var Keys = []string{
 	"workbuddyCheckin", "traeCheckin", "minimaxCheckin", "qoderCheckin", "checkinAt",
 	// models: replies, vision, images, search
 	"replyModel", "conciseOutput", "noLoopGuard", "claudeLeanPrompt", "claudeNoExtraUsage", "claudeRegionHold", "claudeWaysOut", "claudePrintMode", "refusalRetries", "retryAfterCap",
-	"vision", "visionEffort", "imageGen", "videoGen", "imageTimeout", "imageResolution", "classifyTimeout", "translate",
+	"vision", "visionEffort", "imageGen", "videoGen", "imageTimeout", "imageResolution", "classifyTimeout", "translate", "groupDraft",
 	// what every routing group does that says nothing of its own, and
 	// where every provider's requests go on to after its own fallbacks
 	"groupSink", "groupFirstToken", "groupPatience", "fallback",
@@ -241,6 +241,11 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	if _, sent := fields["translate"]; !sent {
 		in.Translate = cur.Translate
 	}
+	// nor the model routing groups are drafted with, picked in its own
+	// row and in Smart create's preview
+	if _, sent := fields["groupDraft"]; !sent {
+		in.GroupDraft = cur.GroupDraft
+	}
 	// nor how long a routing group's classifier is given (#2934)
 	if _, sent := fields["classifyTimeout"]; !sent {
 		in.ClassifyTimeout = cur.ClassifyTimeout
@@ -284,6 +289,11 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	// nor whether the loading bird is kept off
 	if _, sent := fields["noBird"]; !sent {
 		in.NoBird = cur.NoBird
+	}
+	// nor whether what the routing groups saved is shown, which the
+	// sidebar card's × sets too
+	if _, sent := fields["noSavings"]; !sent {
+		in.NoSavings = cur.NoSavings
 	}
 	// nor whether a Quit asks first while agents go through magpie
 	// (zhujiu on Discord), which the Quit question sets too
@@ -348,6 +358,8 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.UltraPicks = cur.UltraPicks           // and sent Ultrafast (#1954)
 	in.AgentEfforts = cur.AgentEfforts       // picked in an agent's row (#1003)
 	in.PluginCheckins = cur.PluginCheckins   // set on its own (plugin-checkin)
+	in.RelayCheckins = cur.RelayCheckins     // set on its own (relay-checkin)
+	in.CheckinAtOf = cur.CheckinAtOf         // set on its own (checkin-at)
 	in.PluginOptions = cur.PluginOptions     // set on its own (plugin-option)
 	in.CheckinOff = cur.CheckinOff           // set on its own (checkin-account)
 	settings.CarryPerModel(&in, &cur)

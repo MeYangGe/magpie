@@ -1672,6 +1672,8 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .quota-head .us-ciall:disabled { color: var(--muted); }
 .row.stat.hid > :not(.us-unhide) { opacity: .55; }
 .usage-note { padding: 10px 4px 2px; font-size: 11px; color: var(--faint); user-select: text; -webkit-user-select: text; }
+/* a way to what the note names, read as part of its sentence (#usageScope) */
+.usage-note .link { font-size: inherit; padding: 0; white-space: normal; }
 .usage-clear { margin: 0; padding: 2px 0 6px; }
 .usage-clear button { font-size: 11px; }
 .usage-pane { display: flex; flex-direction: column; flex: none; }
@@ -1754,11 +1756,20 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .led-tools-more { display: inline-flex; align-items: center; gap: 3px; }
 .led-tools-chev { font-size: 14px; line-height: 1; transform: translateY(-.5px); }
 .led-spd-scroll { max-height: 280px; overflow: auto; }
-.led-spd { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+/* separate, for the head's rounded ends (a collapsed table's cells take no
+   border-radius); no spacing, so the rows' lines still meet */
+.led-spd { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
 .led-spd th, .led-spd td { padding: 5px 0 5px 12px; text-align: right; white-space: nowrap; }
-.led-spd th:first-child, .led-spd td:first-child { padding-left: 0; text-align: left; }
+/* the first and last columns sit 8px in, so the head's words are inside
+   its strip and each column's figures stay under them */
+.led-spd th:first-child, .led-spd td:first-child { padding-left: 8px; text-align: left; }
+.led-spd th:last-child, .led-spd td:last-child { padding-right: 8px; }
 .led-spd td.nm { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: calc(500 + var(--ui-shift, 0)); }
 .led-spd thead th { position: sticky; top: 0; background: var(--card); z-index: 1; font-weight: calc(400 + var(--ui-shift, 0)); }
+/* the head's strip is rounded at its ends (258a14 on X: over a background
+   picture it ran square from side to side, its words flush with its ends) */
+.led-spd thead th:first-child { border-radius: 6px 0 0 6px; }
+.led-spd thead th:last-child { border-radius: 0 6px 6px 0; }
 .led-spd tbody td { border-top: 1px solid var(--line-2); }
 .led-spd td.faint { color: var(--faint); }
 .led-spd-h { padding: 2px 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
@@ -3102,10 +3113,13 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 .fold svg { flex: none; transform: rotate(90deg); transition: transform .15s ease-out; }
 .fold[aria-expanded="false"] svg { transform: none; }
 .fold .note { font-variant-numeric: tabular-nums; }
-/* Connect folded: the base URL stays in its head, to copy */
+/* Connect folded: the base URL and the key stay in its head, to copy; a
+   narrow head shortens the URL, never the key */
 #connectNote.brief { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
 #connectNote.brief code { font-size: 11px; color: var(--fg-2); user-select: text; -webkit-user-select: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#connectNote.brief .copy { width: 20px; height: 20px; }
+#connectNote.brief .copy { width: 20px; height: 20px; flex: none; }
+#connectNote.brief .cn-key-label { flex: none; margin-left: 8px; font-size: 11px; color: var(--faint); white-space: nowrap; }
+#connectNote.brief .cn-key { flex: none; overflow: visible; }
 
 /* the connect card: label column, then the value with a copy button */
 .connect { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px 14px; align-items: first baseline; padding: 12px 14px 14px; }
@@ -3952,6 +3966,11 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
 /* a built-in subscription a community plugin can run: an outlined amber
    word, apart from the filled "sponsored" */
 .badge.deprecated { background: transparent; color: var(--amber); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent); }
+/* its vendor may suspend the account (riskmark.js): a quiet grey word with
+   an amber dot, its why on hover */
+.badge.risk { background: var(--pill); color: var(--muted); letter-spacing: .02em; text-transform: none; }
+.badge.risk::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--amber); margin-right: 4px; vertical-align: 1px; }
+.row.pref .name .badge.risk { margin-left: 6px; vertical-align: 1px; }
 /* a vendor's status page says its API is affected (#971): a button, its
    page a click away; red for an outage, amber when degraded */
 .badge.upstream { border: 0; font-family: inherit; cursor: pointer; white-space: nowrap; flex: none; display: inline-flex; align-items: center; gap: 4px; letter-spacing: .02em; text-transform: none; }

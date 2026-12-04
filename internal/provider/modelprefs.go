@@ -919,7 +919,11 @@ func renameModelPrefs(s *settings.Settings, from, to string) bool {
 	}
 	// and the decision models that pick a model's reasoning name it too
 	decides := mapEffortDeciders(s, func(m string) string { return renamedRef(m, from, to) })
-	return moved || hidden || fell || decides
+	// and every other setting that picks or lists the provider by its id
+	// (moveProviderRefs): the models turned off, those picked for a job,
+	// the searchers, the tray's and Usage page's cards (#8934)
+	renamed := moveProviderRefs(s, from, to)
+	return moved || hidden || fell || decides || renamed
 }
 
 // Label is how an agent's list names the entry: its name (the user's own,
@@ -1000,6 +1004,32 @@ func (e Entry) RemoteGroup() bool {
 	return e.Group == "" && e.Provider != nil && e.Provider.IsRemoteMagpie() && e.By == catalog.ByGroup
 }
 
+// LocalServer is the logo of the server on one of the user's computers
+// that runs the entry's model: its provider's, one of KindLocal here
+// (Ollama, LM Studio, oMLX, ...), or, for a Remote magpie's model, the
+// one its list said runs it there (magpie_local), through a chain of
+// magpies too. "" for a vendor's, a relay's or a routing group's. This
+// magpie's list tells another magpie it (magpie_local), whose GUI draws
+// those models apart from that magpie's others (maohy915 on X:
+// 远程magpie中Ollama的还没有单独列出).
+func (e Entry) LocalServer() string {
+	if e.Group != "" || e.Provider == nil || e.RemoteGroup() {
+		return ""
+	}
+	if e.Provider.IsRemoteMagpie() {
+		return e.Local
+	}
+	p := Preset(e.Provider.Preset)
+	if p == nil || p.Kind != KindLocal {
+		return ""
+	}
+	// a picture of the user's own (file:) is on this computer alone
+	if ic := e.Provider.Icon; ic != "" && !strings.HasPrefix(ic, "file:") {
+		return ic
+	}
+	return cmp.Or(p.Icon, "generic")
+}
+
 // Labels are how an agent's list names each of es, in order: as Label, or,
 // when the user wants names plain (settings' PlainNames, #335), by the
 // name alone — but for two or more models the list would call the same,
@@ -1036,15 +1066,9 @@ func LabelsFor(agent string, es []Entry) []string {
 	// group", so a model it shares a name with stays plain (nb5p on
 	// Discord: one relay's GPT-6.1 Terra kept "· MyGateway" beside the
 	// group found for it while its GPT-6.1 Sol had none)
-	models, groups := map[string]int{}, map[string]int{}
+	var named map[string]NameCount
 	if plain || own {
-		for _, e := range es {
-			if e.Group == "" {
-				models[strings.ToLower(e.PlainName())]++
-			} else {
-				groups[strings.ToLower(e.PlainName())]++
-			}
-		}
+		named = countNames(es)
 	}
 	for i, e := range es {
 		out[i] = e.Label()
@@ -1058,12 +1082,46 @@ func LabelsFor(agent string, es []Entry) []string {
 		if e.upstream() != "" && !mine {
 			continue
 		}
-		k := strings.ToLower(name)
-		if e.Group == "" && models[k] == 1 || e.Group != "" && models[k] == 0 && groups[k] == 1 {
+		if n := named[strings.ToLower(name)]; e.Group == "" && n.Models == 1 || e.Group != "" && n.Models == 0 && n.Groups == 1 {
 			out[i] = name
 		}
 	}
 	return out
+}
+
+// NameCount is how many of the models, and how many of the routing
+// groups, an agent's list shows by one name (Entry.PlainName, in lower
+// case). Under Off and Not on names I set, a model's name stands alone
+// only when Models is 1, and a group's only when Models is 0 and Groups
+// 1: the others keep their provider's or "· routing group" to be told
+// apart (LabelsFor).
+type NameCount struct {
+	Models int `json:"models,omitempty"`
+	Groups int `json:"groups,omitempty"`
+}
+
+func countNames(es []Entry) map[string]NameCount {
+	out := map[string]NameCount{}
+	for _, e := range es {
+		k := strings.ToLower(e.PlainName())
+		n := out[k]
+		if e.Group == "" {
+			n.Models++
+		} else {
+			n.Groups++
+		}
+		out[k] = n
+	}
+	return out
+}
+
+// NamesListed is NameCount for each name the agent of that id's list
+// shows ("" every agent's), for magpie's window to say what a group or a
+// model is called there: the Routing page said a group named as a model
+// was listed as its name alone, under Off, while the agents' lists said
+// "GPT 6.1 Sol · routing group" (an X user).
+func NamesListed(agent string) map[string]NameCount {
+	return countNames(catalogKept(agent).shown)
 }
 
 // idLabels are Labels by the ids models are asked for by (SuffixID,
