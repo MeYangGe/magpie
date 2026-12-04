@@ -181,6 +181,7 @@ async function api(path, body, heads, signal) {
       err.message = t("magpie can't save into {path}: it belongs to another user", { path: data.blocked });
       setTimeout(() => configBlockedAsk(data.blocked), 0);
     }
+    if (data?.output) err.output = data.output; // what an agent's uninstall printed
     if (data?.why) err.why = data.why; // a failed move's reason, said in the reader's language
     if (data?.changed) err.changed = data.changed; // an undo's parts changed since (davsync/undo-sync)
     if (data?.said) err.message = t(data.said, data); // an i18n.js key (api.go)
@@ -216,7 +217,7 @@ async function api(path, body, heads, signal) {
         : (data.canceled
           ? t("{agent} needs an administrator here, and the administrator prompt was declined.", v)
           : t("{agent} needs an administrator here, and magpie couldn't ask Windows for one ({why}).", v));
-      err.message = where + " " + (data.via === "winget"
+      err.message = where + " " + (data.via !== "npm"
         ? t("Try again and allow it, or run {cmd} in a terminal opened as administrator.", v)
         : t("Update again and allow it, run {cmd} in a terminal opened as administrator, or move npm's global folder to one of your own (npm config set prefix \"%APPDATA%\\npm\") and install {agent} again.", v));
     }
@@ -2637,34 +2638,11 @@ async function loadCLIs(again = 0) {
   try { await cliLoading; } finally { cliLoading = null; }
 }
 
-// updateCLI updates one agent's CLI; "" when it went well, else why not.
-// Quiet (Update all) leaves the saying to the caller. Each version it went
-// from and to is said once (37FlowAI on X: "Pi 从 v1.0x 更新到 v1.10").
-async function updateCLI(a, btn, quiet = false) {
-  if (cliBusy.has(a.id)) return t("{agent} is already being updated", { agent: a.name });
-  const from = cliInfo[a.id]?.version;
-  cliBusy.add(a.id);
-  if (btn) paintCLIButton(btn, cliInfo[a.id] || {}, true); // in place: what was clicked stays
-  else paintCLI(a.id);
-  paintUpdateAll();
-  try {
-    const c = await api("agents/cli/" + encodeURIComponent(a.id), {});
-    cliInfo[a.id] = c;
-    if (cliAll && quiet) cliAll.changed.push(versionChange(a.name, from, c.version));
-    if (!quiet) status(from && from !== c.version ? t("{agent} updated: {from} → {v}", { agent: a.name, from, v: c.version })
-      : t("{agent} updated to {v}", { agent: a.name, v: c.version }), "ok");
-    return "";
-  } catch (e) {
-    if (!quiet) status(e.message, "err", 12000);
-    cliBusy.delete(a.id);
-    await loadCLIs(); // what it is now
-    return e.message;
-  } finally {
-    cliBusy.delete(a.id);
-    paintCLI(a.id);
-    paintUpdateAll();
-  }
-}
+// updateCLI updates one agent's CLI (agentcli.js); "" when it went well,
+// else why not
+const updateCLI = (...x) => import("./agentcli.js").then(() => updateCLINow(...x), (e) => (status(e.message, "err"), e.message));
+// askUninstall: the ask before an agent's CLI is uninstalled (agentcli.js)
+const askUninstall = (a) => import("./agentcli.js").then(() => askUninstallNow(a), statusErr);
 
 // "Pi 1.0.9 → 1.1.0", or the name and the version now when the one before
 // isn't known or is the same
@@ -3953,6 +3931,8 @@ function openAgentMenu(anchor, a, inFold, at) {
         // everything magpie wrote comes out, what the user had goes back (Fate on Discord)
         ...(a.wired ? [{ name: "Disconnect from magpie", icon: UNPLUG, sep: !reapply, tip: t(DISCONNECT_TIP, { agent: a.name }), run: () => askDisconnect(a) }] : []),
         { name: "Hide", icon: EYE_OFF, sep: true, run: () => setAgentHidden(a, true) },
+        // its CLI, by the package manager that installed it (haha1897 on X)
+        ...cliInfo[a.id]?.uninstall && mode != "panel" && !web ? [{ name: "Uninstall…", icon: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 9h6l.5-9", sep: true, run: () => askUninstall(a) }] : [],
         ...magpie.actions?.("agent", { agent: { id: a.id, name: a.name } }) || [],
       ];
   openRowMenu(anchor, acts, at);
@@ -4363,10 +4343,10 @@ function fit(extra = 0, glide) {
   if (mode !== "panel") return;
   const body = document.body, v = $("#view-agents"), tab = body.dataset.ptab, f = parseFloat, vs = getComputedStyle(v);
   delete body.dataset.ptab;
-  const n = { agents: extra, usage: 0, stats: 0, routing: 0 };
+  const n = { agents: extra, art: 0, usage: 0, stats: 0, routing: 0 };
   for (const c of v.children) {
     const cs = getComputedStyle(c), px = cs.display == "none" ? 0 : c.offsetHeight + f(cs.marginTop) + f(cs.marginBottom);
-    const o = { agentsLead: "agents", agents: "agents", panelArt: "agents", panelQuota: "usage", panelUsage: "stats", panelRouting: "routing" }[c.id];
+    const o = { agentsLead: "agents", agents: "agents", panelArt: "art", panelQuota: "usage", panelUsage: "stats", panelRouting: "routing" }[c.id];
     for (const t in n) if (!o || o == t) n[t] += px;
   }
   const h = Math.ceil(body.clientHeight - v.offsetHeight + f(vs.paddingTop) + f(vs.paddingBottom) + n[n[tab] === undefined ? "agents" : tab]);
@@ -4424,7 +4404,7 @@ async function load(again) {
         tintPanel();
         tintTitleBar();
         renderAgents();
-        if (mode === "panel") renderPanelQuota(true);
+        if (mode === "panel") { renderPanelQuota(true); window.panelArt?.(); }
       }
     }
     let next = await asked;
@@ -4440,6 +4420,8 @@ async function load(again) {
     }
     state = next;
     load.done = true;
+    // the sidebar's gateway follows a port moved outside the page (#8856)
+    self.sideGwMoved?.(state.gateway);
     // the library may have drawn itself before the saved language was known
     if (applyPrefs(state.settings, state.fx) || relang) {
       again = false; // the Usage page too is drawn again, in the new language
@@ -4465,7 +4447,8 @@ async function load(again) {
     if (again && view === "plugins") window.pluginsBack?.();
     // the Providers page made ready behind the one shown (#1519)
     if (mode !== "panel" && !(view === "providers" || providersPage(view))) prefetchProviders();
-    if (mode === "panel") { renderPanelQuota(true); if (!early) panelQuotasNow(again); panelAccounts(); }
+    // the panel's Artifacts tab, unless the settings hide it (panelart.js)
+    if (mode === "panel") { renderPanelQuota(true); if (!early) panelQuotasNow(again); panelAccounts(); window.panelArt?.(); }
     // an open provider editor is someone typing: coming back to the window
     // must not rebuild it under them
     if ((view === "providers" || providersPage(view)) && !(editing || adding)) await loadProviders();
@@ -6425,7 +6408,10 @@ function renderProviders(quiet) {
   markUpstream();
   globalThis.markBalances?.(); // plugins/usage/page.js
   view.scrollTop = top; // first: a closing dialog folds into its row where it is
-  if (dialog) openModal(dialog, quiet); else closeModal();
+  // an ask open over the page (a plugin link's sheet, a sign-out) is the
+  // reader's to answer: a redraw closes only what Providers drew. Every
+  // ask opens in #modal, which empties once shut, so connected is open
+  if (dialog) openModal(dialog, quiet); else if (!confirmAsk?.isConnected) closeModal();
 }
 
 // providerHandle is an on row's logo and its handle (#499): drag, or
@@ -7131,7 +7117,7 @@ function modelInfo(m) {
   return box;
 }
 
-// The request archive: each call, secrets out, kept in sync's S3 bucket or
+// The request archive: each call, secrets out, kept in sync's S3 bucket (or Azure Blob container) or
 // else a folder here (gateway/archive*.go), read back by its Usage row. Its
 // switch is over that list (Jorben); where it keeps is its tooltip, a failed
 // save is beside it. It is changed in place, never swapped out mid-press.
@@ -10232,6 +10218,9 @@ function drawEditor(p, presetID) {
   // a Qwen AI platform plan's to a sign-in there (qianwenplan.js)
   if (p?.qianfanPlan) { const at = el("span"); ed.append(at); import("./qianfanplan.js").then(() => at.replaceWith(...qianfanPlanField(p)), () => {}); }
   if (p?.qianwenPlan) { const at = el("span"); ed.append(at); import("./qianwenplan.js").then(() => at.replaceWith(...qianwenPlanField(p)), () => {}); }
+  // an OpenCode provider's free models, signed with the OpenCode account
+  // (opencodeaccount.js)
+  if (p?.opencodeAccount) { const at = el("span"); ed.append(at); import("./opencodeaccount.js").then(() => at.replaceWith(...openCodeAccountField(p)), () => {}); }
 
   // a team's GLM Coding Plan windows need its org and project (#236)
   const team = p ? !!p.zhipuTeam : !!pr?.zhipuTeam;
@@ -11849,7 +11838,7 @@ function renderModels(p) {
       // named by the provider serving it there (lcc580 on X); under id
       // (#8645), by the id an agent asks for it by
       const up = own.upstreamProviders && first.by && !(name && mode === "own") && mode !== "id";
-      let label = up ? (name || first.plain || base) + " · " + (p.name || p.id) + " › " + first.by : mode === "id" && !name ? p.id + "/" + first.id : suffixed(base, p.name || p.id, !!name, mode);
+      let label = up ? suffixed(name || first.plain || base, (p.name || p.id) + " › " + first.by, false, mode === "first" ? mode : "on") : mode === "id" && !name ? p.id + "/" + first.id : suffixed(base, p.name || p.id, !!name, mode);
       // a remote magpie's model: its name there (ARNO)
       if (!up && !name && first.plain && label === base) label = first.plain;
       sfxSaid.textContent = t("Agents’ lists show “{label}”", { label });
@@ -13788,7 +13777,10 @@ function renderAccounts(a, p) {
       // account used most); drawRouting tells it the routing picked now
       else if (several && !l.paused) (list.onrouting = () => { const w = list.matches(".weighted"); using.textContent = t(w ? "Signed in" : "First"); w ? using.title = t("By weight, each new conversation goes to an account by its weight and stays there") : using.removeAttribute("title"); })();
       line.append(using);
-      if (a.agent === "qoder" || a.agent === "qoder-cn" || l.own) {
+      // a plugin's only account too, signed in through magpie: removed,
+      // the subscription left with none (forgetSideLogin, #874); with
+      // another there, that one is put first before (idy0013 on X)
+      if (a.agent === "qoder" || a.agent === "qoder-cn" || l.own || sub?.plugin && !ls[1]) {
         line.append(forgetOf(l.own));
       } else if (a.agent === "codex" && ls.length === 1) {
         // Codex's only account: signed out, as codex logout does
@@ -13830,8 +13822,8 @@ function renderAccounts(a, p) {
         line.append(forget, use);
       }
     }
-    // agy-cli's is read only when refreshed, of the account agy is on (provider.UsageReadWhenAsked)
-    if (quota && !l.lapsed && (!a.askedUsage || l.active)) line.querySelector(".plan").after(accountRefresh(a.agent, p, l.user));
+    // agy-cli's and agy-tui's are read only when refreshed, each account on its own row (provider.UsageReadWhenAsked, #8908)
+    if (quota && !l.lapsed) line.querySelector(".plan").after(accountRefresh(a.agent, p, l.user));
     const aq = accountQuota(l.lapsed ? { [l.user]: { error: t(l.lapsed) } } : a.noUsage ? { [l.user]: { error: t(AGY_NO_USAGE), said: t("magpie doesn't read Antigravity's usage") } } : quota, l.user, capFor, p ? (m, w) => windowCapMeter(m, p, l.user, w) : null, a.agent);
     // its plan's end, under its line (danzi002); a ChatGPT API sign-in
     // tells none, its Codex twin's reading does (tmr11235 on X)
@@ -14055,6 +14047,8 @@ function quotaError(err, q) {
   if (/^remote magpie tells this key none of its quotas/.test(err)) return t("That computer's magpie tells this key no quotas: it holds the key to a budget, models or accounts — hover for what to change there");
   if (/^remote magpie didn't take this key/.test(err)) return t("That computer's magpie didn't take this key — use one of its gateway keys in this provider");
   if (/^couldn't reach the remote magpie/.test(err)) return t("Couldn't reach that computer's magpie — check that it is running and its address");
+  // cards left out as a ticked routing group there doesn't tell its providers
+  if (/^remote magpie doesn't tell w/.test(err)) return t("That magpie doesn't say which providers its routing groups use — update it there");
   // a remote magpie's gateway key card (#1547, remote_key_limits.go)
   if (/^remote magpie is too old to tell this key's limit/.test(err)) return t("That computer's magpie is too old to tell this key's limit — update magpie there");
   // a 404 or 405 from a magpie whose release serves the read: something in
@@ -14068,8 +14062,8 @@ function quotaError(err, q) {
   if (/^ClinePass limits couldn't be read/.test(err)) return t("ClinePass limits couldn't be read — hover for why");
   // ChatGPT's and agy-cli's (errNotAsked, codex_usage_words.go, siwcNoUsage, errAgyNotAsked; hmy, danzi002 on Discord)
   if (/not read yet: magpie reads allowances only when you ask/.test(err)) return t("Not read yet — magpie reads allowances only when you ask; refresh this card to read it");
-  // agy-cli's: an account agy isn't on isn't read (agy_asked.go); one it
-  // is on says the line above until refreshed
+  // agy-cli's: with Only switch agy's sign-in on, an account agy has left
+  // that has no home of its own isn't read (agyCanRefresh, agy_asked.go)
   if (/^agy isn't signed in to this a/.test(err)) return t("Read only for the account agy is on");
   if (/^ChatGPT's Cloudflare check turned the usage read away/.test(err)) return t("ChatGPT's Cloudflare check stopped the read — usually a proxy or VPN address; try another one");
   const chatgpt = /^ChatGPT answered the usage read with HTTP (\d{3})/.exec(err);
@@ -15058,7 +15052,9 @@ function renderKeyAccounts(p) {
     // off: for how long, from the app menu (offfor.js), as an account's
     const offFor = (e, at) => (e.stopPropagation(), import("./offfor.js").then(() => keyOffForMenu(e, at, p, k), () => {}));
     dot.onclick = (e) => k.on ? offFor(e, dot) : accountAction("keys/on", { id: p.id, ref: k.id });
-    const name = el("button", "n rename" + (k.name ? "" : " mono"), k.name || k.masked);
+    // a named key's name is the user's own (own-name), not an account
+    // to hide; an unnamed one shows its value, hidden as a key
+    const name = el("button", "n rename" + (k.name ? " own-name" : " mono"), k.name || k.masked);
     name.title = t("Rename");
     name.onclick = () => renameIn(name, k.name || "", t("Name, e.g. Personal or Team"), (n) => accountAction("keys/rename", { id: p.id, ref: k.id, name: n }));
     row.append(dot, name);
@@ -15360,13 +15356,16 @@ function splitKeys(text) {
 const restShown = (r) => !!r && (r.notice && !(Date.parse(r.until) > 0) || new Date(r.until) > Date.now());
 // a rest's line: why, till when, the vendor's words, Try now (#1869). A
 // notice says when the limit resets, or since when, and has no Try now:
-// nothing rests
+// nothing rests. The chip is the line (canlee886 on X, 12-04: agy's
+// "Third-party quota reached. Please switch to Gemini models…" beside
+// each model's chip made the account's row tall): the vendor's words, what
+// the rest means and what Try now does are its .hint lines, which rest
+// out of sight where there is hover and settingshints.js shows whole in
+// its card (.hint-row); a touch screen keeps the vendor's words in place.
 function restLineOf(r, model, title, name, lifted) {
   const e = Date.parse(r.until) > 0, why = (r.status ? r.status + " " : "") + t(keyFail(r)), time = restBack(r.notice && !e ? r.at : r.until);
   const s = el("span", "key-rest", r.notice ? (model ? model + " " : "") + t(e ? "{why} · resets at {time}" : "{why} since {time}", { why, time }) : (model ? t("{model} resting · {why} · back at {time}", { model, why, time }) : t("Resting · {why} · back at {time}", { why, time })) + (r.probed ? " · " + t("checked in the background, back as soon as it answers") : ""));
-  s.title = r.notice ? t(e ? "The gateway asks it again; this shows until the limit resets" : "The gateway asks it again; this shows until a request on it is answered") : title;
   const go = el("button", "text key-unrest", t("Try now"));
-  go.title = t("Ends the rest: the next request asks it again. Refused again, it rests again.");
   go.onclick = async (e) => {
     e.stopPropagation();
     go.classList.add("busy");
@@ -15377,13 +15376,14 @@ function restLineOf(r, model, title, name, lifted) {
       status(t("{key} is asked again from the next request", { key: name }), "ok");
     } catch (err) { go.classList.remove("busy"); statusErr(err); }
   };
-  const line = el("div", "key-rest-line");
-  line.append(s);
-  if (r.error) {
-    line.classList.add("said");
-    line.append(el("span", "key-rest-said", r.error));
-  }
-  if (!r.notice) line.append(go);
+  // its .hint lines: .key-rest-said, then .key-rest-why (what the rest
+  // means, and what Try now does)
+  const line = el("div", "key-rest-line hint-row", s), add = (c, x) => line.append(el("span", "hint key-rest-" + c, x));
+  if (r.error) add("said", r.error);
+  add("why", r.notice ? t(e ? "The gateway asks it again; this shows until the limit resets" : "The gateway asks it again; this shows until a request on it is answered") : title);
+  // a key reaches the card: a notice has no Try now to stop on
+  if (r.notice) s.tabIndex = 0;
+  else line.append(go), add("why", t("Ends the rest: the next request asks it again. Refused again, it rests again."));
   return line;
 }
 
@@ -16916,6 +16916,11 @@ function quotaEtaText(l, now) {
   return p.lasts ? t("Lasts past the reset at this pace")
     : t("Runs out {when} at this pace", { when: quotaTimeText(Math.max(p.out, now + 60e3), now) });
 }
+// curveFrom: a curve's left end, an hour back when it would read "Now"
+// as its right end does (quotaTimeText): readings all under a minute old,
+// as an account just signed in has, spanned "Now – Now" (onezion12344,
+// plugins#1926)
+const curveFrom = (x0, now) => (now - x0 >= 60e3 ? x0 : now - 3600e3);
 function quotaSpan(lines, range, now) {
   if (quotaDays(range)) return [now - quotaDays(range) * 864e5, now];
   let x0 = Infinity, x1 = now;
@@ -16924,8 +16929,7 @@ function quotaSpan(lines, range, now) {
     x0 = Math.min(x0, c.start);
     if (c.reset) x1 = Math.max(x1, c.reset);
   }
-  if (!(x0 < now)) x0 = now - 3600e3;
-  return [x0, x1];
+  return [curveFrom(x0, now), x1];
 }
 // quotaPaths: a line's points in [x0, x1] as path data on a w×h box, a
 // new subpath at each cycle's start; the point before x0 and the one after
@@ -17134,8 +17138,7 @@ function balanceCurve(sub) {
   if (tr.perDay > 0) legend.append(el("span", "qc-key bc-pace", t("about {amount} a day", { amount: balanceAmount(sub, tr.perDay) })));
   box.draw = () => {
     const now = Date.now();
-    let x0 = quotaDays(quotaRange) ? now - quotaDays(quotaRange) * 864e5 : pts[0].at, x1 = now;
-    if (!(x0 < now)) x0 = now - 3600e3;
+    let x0 = curveFrom(quotaDays(quotaRange) ? now - quotaDays(quotaRange) * 864e5 : pts[0].at, now), x1 = now;
     // the dashes reach zero when it is no further off than what is shown
     if (out && out > now && out - now <= now - x0) x1 = out;
     const top = Math.max(...pts.filter((p) => p.at >= x0).map((p) => p.v), last.v, tr.fitStart || 0) * 1.08 || 1;
@@ -19539,28 +19542,10 @@ async function setTextSize(n) {
 // listens, a letter, digit, Space or F key with Ctrl, Alt or Cmd/Win (an F
 // key alone too) is sent as Wails names it (panelkey.go), ahead of the
 // keys below; Esc or leaving the field stops it. Wayland's desktop binds
-// it itself, to the command the row shows.
+// it itself, to the command the row shows. The row is drawn by panelkey.js.
 let keyRec = false;
 const keyName = (a) => MAC ? a.replace("Ctrl+", "⌃").replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘")
   : a.replace("Super", /^Win/.test(navigator.platform) ? "Win" : "Super");
-function renderPanelKey(s) {
-  const k = s.panelKeys || {}, box = $("#panelKey"), sub = $("#panelKeyRow .sub"), cur = s.panelShortcut || "";
-  $("#panelKeyRow").hidden = web;
-  sub.hidden = k.can && !(cur && k.taken === cur);
-  sub.textContent = k.can ? t("Another app already uses this shortcut") : t("Set it in your desktop's keyboard settings, to run {command}", { command: k.command });
-  const b = el("button", "key-rec" + (keyRec ? " on" : ""), keyRec ? t("Type shortcut") : cur ? keyName(cur) : t("Record shortcut"));
-  b.type = "button";
-  b.disabled = !k.can;
-  b.onclick = () => { keyRec = !keyRec; renderSettings(); };
-  b.onblur = () => setTimeout(() => { if (keyRec && !box.contains(document.activeElement)) { keyRec = false; renderSettings(); } });
-  const x = el("button", "key-clear", svg(CROSS, 10, 2));
-  x.type = "button";
-  x.setAttribute("aria-label", x.title = t("Clear"));
-  x.hidden = !cur;
-  x.onclick = () => { keyRec = false; prefWrite(api("settings/panel-shortcut", { shortcut: "" })); };
-  box.replaceChildren(b, x);
-  if (keyRec) b.focus(NO_SCROLL);
-}
 if (!web) addEventListener("keydown", (e) => {
   if (!keyRec) return;
   e.preventDefault();
@@ -20164,7 +20149,15 @@ let mirrorEditing = false, mirrorDraft = "", mirrorErr = "";
 // on every redraw, a page was shorter for a frame under the reader's
 // pointer (#8061) or kept the old controls till then (#6990). typeof, as
 // window[name] may be index.html's element of that id (#trayWindowsRow).
-function modDraw(name, load, f, e = () => {}) { return typeof window[name] == "function" ? f() : load().then(f, e); }
+// modDrawing: the draws of modules still being loaded, which a jump to a
+// row they draw (openSettingsAt) waits for
+let modDrawing = Promise.resolve();
+function modDraw(name, load, f, e = () => {}) {
+  if (typeof window[name] == "function") return f();
+  const p = load().then(f, e);
+  modDrawing = Promise.all([modDrawing, p]);
+  return p;
+}
 function renderSettings() {
   const s = prefs;
   const keep = prefsKeep(s);
@@ -20184,7 +20177,7 @@ function renderSettings() {
   $("#textSizeSegs").title = web ? t("Everything on this page, larger, in this browser only") : t("Everything in magpie's windows, larger; {keys} too", { keys: textSizeKeys() });
   $("#textSizeSegs").replaceChildren(segs(TEXT_SIZES.map((n) => [n, n + "%"]), web ? textSize : s.textSize || 100, (n) => setTextSize(n)));
   $("#traySegs").replaceChildren(segs(TRAYS.map(([id, name]) => [id, t(name)]), s.tray || "panel", (tray) => savePrefs({ ...keep, tray })));
-  renderPanelKey(s);
+  modDraw("renderPanelKey", () => import("./panelkey.js"), () => renderPanelKey(s));
   // the Dock is the Mac's; the tray and the login item the app's
   $("#dockRow").hidden = !document.body.classList.contains("mac");
   $("#traySegs").parentElement.hidden = $("#loginSegs").parentElement.hidden = web;
@@ -20194,8 +20187,9 @@ function renderSettings() {
   $("#lightweightRow").hidden = web;
   $("#lightweightSegs").replaceChildren(segs([["off", t("Off")], ["on", t("On")]], s.lightweight === true ? "on" : "off",
     (v) => savePrefs({ ...keep, lightweight: v === "on" })));
-  // General's Advanced: Linux's GPU rendering and Model IDs as names,
-  // drawn by generalmore.js
+  // General's Advanced: Linux's GPU rendering, Model IDs as names and
+  // Provider before model names, and the line under Provider in model
+  // names, drawn by generalmore.js
   modDraw("drawGeneralMore", () => import("./generalmore.js"), () => drawGeneralMore(s, keep));
   // the display kept on too (#975)
   // its line says what it does, index.html's data-on or data-display;
@@ -20208,7 +20202,7 @@ function renderSettings() {
     (v) => savePrefs({ ...keep, keepAwake: v !== "off", keepAwakeDisplay: v === "display" })), [t(aw.on), t(aw.on), t(aw.display)]));
   // the gateway paused (me2seeks on X): agents disconnected and nothing
   // listening, without quitting magpie (gatewaypause.go)
-  $("#gatewayPauseSegs").replaceChildren(segs([["on", t("On")], ["paused", t("Paused")]], s.gatewayPaused ? "paused" : "on",
+  $("#gatewayPauseSegs").replaceChildren(segs([["paused", t("Paused")], ["on", t("On")]], s.gatewayPaused ? "paused" : "on",
     (v) => setGatewayPaused(v === "paused")));
   // quitask.js's question
   $("#quitAskSegs").replaceChildren(segsOO(!s.quitNoAsk, (v) => savePrefs({ ...keep, quitNoAsk: !v })));
@@ -20268,7 +20262,7 @@ function renderSettings() {
   renderTrayUsage(s, keep);
   renderProxy(s, keep);
   modDraw("renderSavedProxies", () => import("./proxies.js"), () => renderSavedProxies(s));
-  renderGitHubToken(s);
+  modDraw("renderGitHubToken", () => import("./githubtoken.js"), () => renderGitHubToken(s));
   renderImages(s, keep);
   renderSearch(s, keep);
   modDraw("pipeCheckFill", () => import("./pipecheck.js"), () => pipeCheckFill());
@@ -20445,7 +20439,7 @@ function renderLangPick(s, keep) {
 // setup the same on every computer, and a sealed file to carry by hand.
 // One of the three opens a form below its row at a time.
 let syncOpen = ""; // "dav" | "export" | "import"
-const syncNames = { webdav: "WebDAV", s3: "S3", github: "GitHub" };
+const syncNames = { webdav: "WebDAV", s3: "S3", github: "GitHub", azure: "Azure Blob" };
 function syncServers(v) {
   const servers = { ...v.servers };
   if (v.other) servers[v.other.kind] ||= v.other;
@@ -20487,16 +20481,17 @@ async function renderSync(v) {
   const github = v.on && v.kind === "github";
   if (v.on) {
     const hostOf = (u) => { try { return new URL(u).host; } catch { return u; } };
-    // a bucket is named by its address, and the server it is on unless AWS
+    // a bucket is named by its address, and the server it is on unless AWS;
+    // an Azure container by its URL (v.container, Azure Blob's only)
     const host = github ? [v.url, v.branch].filter(Boolean).join(" · ")
-      : s3 ? [v.url, v.endpoint && hostOf(v.endpoint.includes("://") ? v.endpoint : "https://" + v.endpoint)].filter(Boolean).join(" · ") : hostOf(v.url);
+      : s3 ? [v.url, v.endpoint && hostOf(v.endpoint.includes("://") ? v.endpoint : "https://" + v.endpoint)].filter(Boolean).join(" · ") : v.container || hostOf(v.url);
     line = v.error ? t("Couldn't sync: {error}", { error: v.serverFile ? serverFileSaid(v.serverFile) : t(v.error) })
       : v.last ? t("Synced {when} · {host}", { when: syncWhen(v.last), host }) : t("Not synced yet · {host}", { host });
     // the other kind's server, kept from before sync moved here
     for (const kind of Object.keys(syncServers(v))) line += " · " + t("{kind} settings kept", { kind: syncNames[kind] });
     if (v.auto === 0) line += " · " + t("only when asked");
   }
-  const sub = row(t(github ? "GitHub sync" : s3 ? "S3 sync" : v.on ? "WebDAV sync" : "WebDAV, S3 or GitHub sync"), line, ...(v.on
+  const sub = row(t(github ? "GitHub sync" : s3 ? "S3 sync" : v.container ? "Azure Blob sync" : v.on ? "WebDAV sync" : "WebDAV, S3, GitHub or Azure sync"), line, ...(v.on
     ? [btn(t("Sync now"), async (e) => { e.target.classList.add("busy"); renderSync(await api("davsync/now", {}).catch((x) => ({ ...v, error: x.message }))); }),
        btn(t(syncOpen === "dav" ? "Close" : "Edit"), toggle("dav"))]
     : [btn(t(syncOpen === "dav" ? "Close" : "Set up"), toggle("dav"))]));
@@ -20683,7 +20678,7 @@ const IN_USE = "|*";
 // when the menu opens; any number are ticked in it.
 // suffixSegs: a model named with its provider's after it, but the user's
 // own (#92), or none (#335); from the state's settings (#1433)
-function suffixMode(s = state.settings || {}) { return s.idNames ? "id" : s.plainNames ? "off" : s.plainOwnNames ? "own" : "on"; }
+function suffixMode(s = state.settings || {}) { return s.idNames ? "id" : s.providerFirst ? "first" : s.plainNames ? "off" : s.plainOwnNames ? "own" : "on"; }
 function suffixSegs(drawn) {
   const mode = suffixMode();
   const seg = segs([["off", t("Off")], ["own", t("Not on names I set")], ["on", t("On")]], mode, (v) =>
@@ -20718,14 +20713,8 @@ function redrawNoNames() {
     e.textContent = noNamesSaid();
     e.hidden = !e.textContent;
   }
-  if ($("#plainNamesSegs")) sayNoNamesInSettings();
-}
-// the Settings row's name says enough on its own (1ooogle on X): a line
-// under it only for an agent it changes nothing in
-function sayNoNamesInSettings() {
-  const who = $("#plainNamesSegs").parentElement.querySelector(".who"), said = noNamesSaid();
-  who.querySelector(".no-names")?.remove();
-  if (said) who.append(el("div", "sub no-names", said));
+  // Settings' own line, by generalmore.js once it is drawn
+  window.sayNoNamesInSettings?.();
 }
 // redrawSuffix draws each suffix choice in the page again when the
 // settings that came in say another mode than it was drawn with: a page
@@ -20744,11 +20733,12 @@ function redrawSuffix() {
 }
 // suffixed: what an agent's list calls a model named name, by its
 // provider's or group's name by, under mode; own when the user gave it
-// (Labels in internal/provider); under id, own alone (the rest are ids)
+// (Labels in internal/provider); under id, own alone (the rest are ids);
+// under first, the provider's before the name
 function suffixed(name, by, own, mode = suffixMode()) {
-  if (mode === "off" || mode !== "on" && own) return name;
+  if (mode === "off" || mode !== "on" && mode !== "first" && own) return name;
   if (own && name.toLowerCase().includes(by.toLowerCase())) return name;
-  return name + " · " + by;
+  return mode === "first" ? by + " · " + name : name + " · " + by;
 }
 
 // the menu bar's menu waiting on the allowances: the pill drawn last opens
@@ -20773,7 +20763,6 @@ function renderTrayUsage(s, keep) {
     (v) => savePrefs({ ...keep, chineseUnits: v })));
   renderAlerts(s, keep);
   $("#plainNamesSegs").replaceChildren(suffixSegs());
-  sayNoNamesInSettings();
   renderAgentPrefs();
   renderAgentPrefLinks();
   renderProvPrefLinks();
@@ -21090,48 +21079,6 @@ function proxyCheckText(c) {
       : [t("The request through the proxy didn't connect to it and leaves from {where}, the same address as direct ones: the proxy is passed by", { where: where(via) }), true];
   }
   return [t("Works: through the proxy requests leave from {where}, {ms} ms; direct ones from {direct}", { where: where(via), ms: via.ms || 0, direct }), false];
-}
-
-// renderGitHubToken: the token requests to GitHub's API carry, masked,
-// and whether it is set here, GITHUB_TOKEN's / GH_TOKEN's, or refused.
-let githubTokenErr = "", githubTokenDraft = "";
-function renderGitHubToken(s) {
-  const box = $("#githubList");
-  box.replaceChildren();
-  const r = el("div", "row pref github-token");
-  const who = el("div", "who");
-  const sub = el("div", "sub");
-  who.append(el("div", "name", t("GitHub token")), sub);
-  const val = el("div", "val");
-  r.append(who, val);
-  box.append(r);
-  const set = (token) => writingPrefs(api("settings/github-token", { token }))
-    .then((ns) => { prefs = ns; githubTokenErr = githubTokenDraft = ""; renderSettings(); status(t("Saved"), "ok", 1500); })
-    .catch((e) => { githubTokenErr = t(e.message); statusTErr(e); renderSettings(); });
-  const why = t("The library checks skills for updates with it: GitHub allows 5,000 requests an hour with a token, 60 without. It also installs skills from private repositories it can read; for public ones it needs no scopes.");
-  if (s.githubTokenFrom === "settings") {
-    sub.textContent = sub.title = s.githubTokenRefused ? t("GitHub refused this token: it may have expired or been revoked. Requests go without one (60 an hour) until it is replaced.") : why;
-    sub.classList.toggle("err", !!s.githubTokenRefused);
-    const x = el("button", "text", t("Remove"));
-    x.onclick = () => set("");
-    val.append(el("code", "", s.githubTokenMask || ""), x);
-    return;
-  }
-  sub.textContent = githubTokenErr || (s.githubTokenFrom
-    ? t("Using {env} from the environment ({mask}); a token set here comes first.", { env: s.githubTokenFrom, mask: s.githubTokenMask || "" }) + " " + why
-    : why);
-  if (githubTokenErr) sub.classList.add("err");
-  sub.title = sub.textContent;
-  const i = input(githubTokenDraft, "ghp_… / github_pat_…", "password");
-  i.className = "words github-token-input";
-  i.setAttribute("aria-label", t("GitHub token"));
-  const save = el("button", "text", t("Save"));
-  save.onclick = () => { const v = i.value.trim(); if (!v) return i.focus(); set(v); };
-  i.oninput = () => { githubTokenDraft = i.value; };
-  i.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") save.onclick(); };
-  const get = el("button", "link", t("Create one ↗"));
-  get.onclick = () => api("open", { url: "https://github.com/settings/tokens/new?description=magpie" }).catch(() => {});
-  val.append(i, get, save);
 }
 
 // warmTimes is a daily warm-up's times of day as settings keep them: the
@@ -23535,7 +23482,7 @@ async function openSettingsAt(e, tab, row) {
   if (setQuery) { $("#setQ").value = ""; searchSettings(""); }
   setSetTab(tab, true);
   // a selector: the row as drawn from the page's read
-  if (typeof row == "string") row = await settingsLoad.then(() => $(row), () => null);
+  if (typeof row == "string") row = await settingsLoad.then(() => modDrawing).then(() => $(row), () => null);
   if (!row) return;
   if (go) { row.scrollIntoView({ block: "center" }); arrived($("#view-settings")); }
   row.classList.remove("flash");
@@ -23806,7 +23753,8 @@ function layoutNav() {
   navSubs.quiet = true;
   navSubs();
   navSubs.quiet = false;
-  if (!on) slide(nav, "nav"); else { sideGwRead(); renderSideGw(); }
+  // the gateway's line: read from 1.5s after the start (gateway plugin)
+  if (!on) slide(nav, "nav"); else { self.sideGwRead?.(); renderSideGw(); }
   navTopGo(navTopOn(), false);
   sideWidth();
   renderSideToggle();
@@ -23873,70 +23821,6 @@ function sideDrag(edge) {
     sideKeep($("#side").getBoundingClientRect().width + d);
   });
   addEventListener("resize", () => { if (sideW) sideWidth(); });
-}
-// a sidebar box's overlay bar, as a Mac's (app.css .side-bar)
-function sideBars() {
-  const side = $("#side");
-  if (!side) return;
-  for (const box of side.querySelectorAll(".side-scroll, .side-foot")) {
-    const bar = document.createElement("div");
-    bar.className = "side-bar";
-    bar.setAttribute("aria-hidden", "true");
-    bar.hidden = true;
-    const thumb = document.createElement("i");
-    bar.append(thumb);
-    side.append(bar);
-    let fade = 0;
-    const place = () => {
-      const ch = box.clientHeight, sh = box.scrollHeight;
-      bar.hidden = !ch || sh <= ch + 1;
-      if (bar.hidden) return;
-      bar.style.top = box.offsetTop + "px";
-      bar.style.height = ch + "px";
-      const h = Math.max(24, Math.round(ch * ch / sh));
-      // the foot is laid from its end (app.css): scrollTop 0 there
-      const from = getComputedStyle(box).flexDirection === "column-reverse" ? sh - ch : 0;
-      const y = Math.round((ch - h) * (box.scrollTop + from) / (sh - ch));
-      thumb.style.height = h + "px";
-      thumb.style.transform = `translateY(${y}px)`;
-    };
-    const rest = () => { clearTimeout(fade); fade = setTimeout(() => { if (!bar.matches(":hover") && !bar.classList.contains("drag")) bar.classList.remove("on"); }, 900); };
-    box.addEventListener("scroll", () => { place(); if (bar.hidden) return; bar.classList.add("on"); rest(); }, { passive: true });
-    bar.addEventListener("pointerleave", rest);
-    // a click on the bar off the thumb pages the box toward it, as a Mac's does
-    bar.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      if (e.target !== thumb) {
-        const r = thumb.getBoundingClientRect();
-        box.scrollTop += (e.clientY < r.top ? -1 : 1) * box.clientHeight * 0.9;
-        return;
-      }
-      bar.setPointerCapture(e.pointerId);
-      bar.classList.add("drag");
-      const y0 = e.clientY, top0 = box.scrollTop;
-      const per = (box.scrollHeight - box.clientHeight) / Math.max(1, box.clientHeight - thumb.offsetHeight);
-      const move = (m) => { box.scrollTop = top0 + (m.clientY - y0) * per; };
-      const end = () => {
-        bar.removeEventListener("pointermove", move);
-        bar.removeEventListener("pointerup", end);
-        bar.removeEventListener("pointercancel", end);
-        if (bar.hasPointerCapture(e.pointerId)) bar.releasePointerCapture(e.pointerId);
-        bar.classList.remove("drag");
-        rest();
-      };
-      bar.addEventListener("pointermove", move);
-      bar.addEventListener("pointerup", end);
-      bar.addEventListener("pointercancel", end);
-    });
-    if (window.ResizeObserver) {
-      const ro = new ResizeObserver(place);
-      ro.observe(box);
-      new MutationObserver(() => { for (const c of box.children) ro.observe(c); place(); }).observe(box, { childList: true, subtree: true });
-    }
-    addEventListener("resize", place);
-    place();
-  }
 }
 // the sidebar's button in the title bar, as a Mac app has it, at every
 // width; ⌃⌘S as the Mac's View menu has it
@@ -24222,16 +24106,7 @@ function renderCrumb(items) {
 }
 // the gateway at the sidebar's foot, boot.js's until providers says (#3429)
 var sideGwAt = window.bootPrefs?.sideGateway;
-function sideGwRead() {
-  if (!(sideGwRead.due && sideNav() && (!sideGwAt || sideGwAt.boot))) return;
-  // the list is not read yet: the read the Providers page is made ready
-  // with (#1519) serves both, one read, not two
-  if (!providers && mode !== "panel") {
-    prefetchProviders();
-    if (providersEarly) return void providersEarly.read.then((r) => renderSideGw(r?.gateway), () => {});
-  }
-  api("providers").then((r) => renderSideGw(r?.gateway), () => {});
-}
+// read by sideGwRead (plugins/gateway/settings.js)
 function renderSideGw(g) {
   const b = $("#sideGw");
   if (!b) return;
@@ -24260,7 +24135,8 @@ if (mode === "window") {
   layoutNav();
   $("#sideToggle").onclick = toggleSideNav;
   sideDrag($("#sideEdge"));
-  sideBars();
+  // each sidebar box's overlay bar and edge fade (sidebars.js)
+  import("./sidebars.js").catch(() => {});
   if (!web) addEventListener("keydown", (e) => {
     const mod = MAC ? e.metaKey && e.ctrlKey && !e.shiftKey : e.ctrlKey && e.shiftKey && !e.metaKey;
     if (!mod || e.altKey || e.repeat || e.code !== "KeyS") return;
@@ -24335,9 +24211,6 @@ if (mode === "window") {
   const ro = new ResizeObserver(tools);
   for (const e of [$(".top"), $("#crumb"), $(".actions")]) ro.observe(e);
   addEventListener("resize", tools);
-  // the address shown from the start, not only once a page has read the
-  // providers: read for the sidebar only while there is one
-  setTimeout(() => { sideGwRead.due = true; sideGwRead(); }, 1500);
 }
 
 // loadBack: a window shown again hears visibilitychange and focus together;

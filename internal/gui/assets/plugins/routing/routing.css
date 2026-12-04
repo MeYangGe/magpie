@@ -335,6 +335,11 @@
 .rt-togallery { display: inline-flex; align-items: center; gap: 5px; }
 .rt-togallery svg { flex: none; }
 :where(.rt-gpage.max720) .rt-togallery > span { display: none; }
+.rt-gsmartbtn { display: inline-flex; align-items: center; gap: 5px; }
+.rt-gsmartbtn svg { flex: none; }
+:where(.rt-gpage.max720) .rt-gsmartbtn > span { display: none; }
+/* Smart edit, at the end of an open group's heading */
+.rt-gedit .ehead .rt-gsmartedit { margin-left: auto; flex: none; }
 /* the toolbar's Hide plans: every group's quota lines folded */
 .rt-groups.rt-noplans .rt-gquota { display: none; }
 /* a group's members line: with the plans shown, only the members no bar
@@ -707,7 +712,7 @@ button.rt-session { cursor: pointer; }
 /* while a row is dragged the others slide out of its way */
 .rt-groups.sorting { user-select: none; -webkit-user-select: none; }
 .rt-groups.sorting > .rt-group { transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
-.rt-groups.sorting .rt-ghandle { cursor: grabbing; }
+.rt-groups.sorting .rt-ghandle { cursor: var(--grabbing); }
 .rt-groups > .rt-group.dragging { position: relative; z-index: 2; background: var(--card); box-shadow: 0 6px 18px rgba(20, 22, 30, .12), 0 0 0 1px var(--line); border-radius: 8px; transition: none; }
 @media (prefers-reduced-motion: reduce) { .rt-groups.sorting > .rt-group { transition: none; } }
 .rt-group .main { flex: 1; min-width: 0; }
@@ -952,6 +957,11 @@ body.window .rt-gedit > .bar { --vfoot: 8px; }
 /* in :where, so a phone's own row (body.web, above) still wins */
 :where(.rt-gedit .fallback:not(.rt-rules)) .fbrow { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
 :where(.rt-gedit .fallback:not(.rt-rules)) .fbrow .n { flex: 1 1 8em; }
+/* the name grows into the row's free room, so the spacer after it would
+   only halve that room: a long name and its provider ellipsized with 200px
+   blank before the chips (onezion12344 on X). The chips stay at the right
+   edge all the same */
+:where(.rt-gedit .fallback:not(.rt-rules)) .fbrow > .grow { display: none; }
 .rt-gedit .fbrow .n { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rt-gedit .fbrow .n > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rt-gedit .fbrow .n > small { flex: 0 100 auto; } /* gives way before the name */
@@ -975,11 +985,11 @@ body.window .rt-gedit > .bar { --vfoot: 8px; }
 .rt-gedit .fbrow .rt-mhandle:focus-visible::before { opacity: 1; }
 .rt-gedit .fbl.sorting { user-select: none; -webkit-user-select: none; }
 .rt-gedit .fbl.sorting > .fbrow { transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
-.rt-gedit .fbl.sorting .rt-mhandle { cursor: grabbing; }
+.rt-gedit .fbl.sorting .rt-mhandle { cursor: var(--grabbing); }
 /* a member's row drags from its room around the words too */
-.rt-gedit .fbrow.rt-mrow { cursor: grab; touch-action: pan-y; }
+.rt-gedit .fbrow.rt-mrow { cursor: var(--grab); touch-action: pan-y; }
 .rt-gedit .fbrow.rt-mrow .n > * { cursor: auto; }
-.rt-gedit .fbl.sorting > .fbrow.dragging { cursor: grabbing; }
+.rt-gedit .fbl.sorting > .fbrow.dragging { cursor: var(--grabbing); }
 .rt-gedit .fbl > .fbrow.dragging { position: relative; z-index: 2; background: var(--card); box-shadow: 0 6px 18px rgba(20, 22, 30, .12), 0 0 0 1px var(--line); border-radius: 8px; transition: none; }
 @media (prefers-reduced-motion: reduce) { .rt-gedit .fbl.sorting > .fbrow { transition: none; } }
 .rt-gedit .fbrow.muted > :not(.rt-mon):not(.text) { opacity: .45; }
@@ -1060,7 +1070,7 @@ body.window .rt-gedit > .bar { --vfoot: 8px; }
 .rt-rule > .rt-rhandle:focus-visible::before { opacity: 1; }
 .rt-rules > .fbl.sorting { user-select: none; -webkit-user-select: none; }
 .rt-rules > .fbl.sorting > .rt-rule { transition: transform .22s cubic-bezier(.22, 1, .36, 1); }
-.rt-rules > .fbl.sorting .rt-rhandle { cursor: grabbing; }
+.rt-rules > .fbl.sorting .rt-rhandle { cursor: var(--grabbing); }
 .rt-rules > .fbl > .rt-rule.dragging { position: relative; z-index: 2; background: var(--card); box-shadow: 0 6px 18px rgba(20, 22, 30, .12), 0 0 0 1px var(--line); border-radius: 8px; transition: none; }
 @media (prefers-reduced-motion: reduce) { .rt-rules > .fbl.sorting > .rt-rule { transition: none; } }
 .rt-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
@@ -1095,7 +1105,7 @@ body.window .rt-gedit > .bar { --vfoot: 8px; }
 .rt-uses > .rt-ud:has(> .rt-model:focus-visible)::before { opacity: 1; }
 .rt-uses.sorting { position: relative; user-select: none; -webkit-user-select: none; }
 .rt-uses.sorting > .rt-ud { transition: transform .15s cubic-bezier(.23, 1, .32, 1); }
-.rt-uses.sorting .rt-model { cursor: grabbing; }
+.rt-uses.sorting .rt-model { cursor: var(--grabbing); }
 .rt-uses.sorting .rt-cx { opacity: 0; pointer-events: none; }
 .rt-uses > .rt-ud.dragging { z-index: 2; transition: none; }
 .rt-uses > .rt-ud.dragging > .rt-model { box-shadow: 0 4px 12px rgba(20, 22, 30, .14), 0 0 0 1px var(--line); }
@@ -1279,8 +1289,9 @@ button.rt-cond:focus-visible { border-style: solid; border-color: var(--accent);
 .ps-wire { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-linecap: round; transition: stroke .25s; }
 .ps-wire.on { stroke: color-mix(in srgb, var(--agent, var(--accent)) 55%, transparent); }
 .ps-col { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.ps-from { align-items: flex-end; }
-.ps-to { align-items: flex-start; }
+/* the agents start at the stage's left edge, as the window's do; the room
+   beside a short name goes to its wire, not before it (Will, #feedback) */
+.ps-from, .ps-to { align-items: flex-start; }
 .ps-node { display: flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; height: 22px; padding: 0 8px; border-radius: 7px; font-size: 11.5px; color: var(--fg); background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line); }
 .ps-node .ic, .ps-node .ic img, .ps-node .ic svg { width: 13px; height: 13px; flex: none; }
 .ps-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: calc(550 + var(--ui-shift, 0)); }
@@ -1359,6 +1370,72 @@ button.rt-cond:focus-visible { border-style: solid; border-color: var(--accent);
 .rt-gimport-done { font-size: 12.5px; font-weight: calc(600 + var(--ui-shift, 0)); }
 .rt-gimport-missing, .rt-gimport-note { font-size: 12px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
 .rt-gimport-missing { color: var(--danger, #d66); }
+/* smart create (smartBox): words in, a draft played, then Allow and create */
+.rt-gsmart { gap: 10px; position: relative; }
+.rt-gsmart-text { font-family: inherit; font-size: 13px; min-height: 64px; transition: opacity .2s ease; }
+.rt-gsmart-text:disabled { opacity: .6; resize: none; }
+/* the box's placeholder: what it can be asked, one example after another */
+.rt-gsmart-field { position: relative; min-width: 0; }
+.rt-gsmart-field .rt-gsmart-text { display: block; }
+.rt-gsmart-eg { position: absolute; inset: 8px 10px auto; pointer-events: none; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; transition: opacity .12s ease; }
+.rt-gsmart-eg .k { display: block; }
+.rt-gsmart-eg .x { display: block; color: color-mix(in srgb, var(--muted) 82%, var(--fg)); }
+.rt-gsmart-text:not(:placeholder-shown) + .rt-gsmart-eg, .rt-gsmart-text:disabled + .rt-gsmart-eg { opacity: 0; }
+/* asks a click drafts at once */
+.rt-gsmart-ideas { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.rt-gsmart-idea { max-width: 100%; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--fg-2, var(--fg)); font: inherit; font-size: 12px; line-height: 1.4; text-align: left; cursor: pointer; overflow-wrap: anywhere; transition: background-color .15s ease, border-color .15s ease, transform .12s cubic-bezier(.23, 1, .32, 1); }
+@media (hover: hover) and (pointer: fine) {
+  .rt-gsmart-idea:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
+}
+.rt-gsmart-idea:active { transform: scale(.97); }
+.rt-gsmart-idea:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+/* the preview's shape while it is drafted: it breathes, a wave down it */
+.rt-gsmart-skel { display: grid; gap: 8px; padding: 2px 0 4px; }
+.rt-gsmart-skel i { display: block; height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--fg) 8%, transparent); animation: rtgskel 1.4s linear calc(var(--i, 0) * 90ms) infinite both; }
+.rt-gsmart-skel i.hd { width: 36%; height: 13px; }
+.rt-gsmart-skel i.l1 { width: 92%; }
+.rt-gsmart-skel i.l2 { width: 64%; }
+.rt-gsmart-skel i.fl { height: 84px; margin: 4px 0; border-radius: 10px; }
+.rt-gsmart-skel i.m { height: 18px; border-radius: 6px; }
+@keyframes rtgskel { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+.rt-gsmart-hd { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.rt-gsmart-hd b { font-size: 14px; font-weight: calc(600 + var(--ui-shift, 0)); overflow-wrap: anywhere; }
+.rt-gsmart-sum { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--fg-2, var(--fg)); overflow-wrap: anywhere; }
+.rt-gsmart-mem { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.rt-gsmart-mem li, li.rt-gsmart-ghost { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; margin: 0 -6px; padding: 0 6px; border-radius: 6px; font-size: 12px; }
+li.rt-gsmart-ghost { position: absolute; box-sizing: border-box; margin: 0; list-style: none; pointer-events: none; }
+:is(.rt-gsmart-mem li, li.rt-gsmart-ghost) > :is(img, svg, span:first-child) { flex: none; }
+:is(.rt-gsmart-mem, li.rt-gsmart-ghost) .mn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.rt-gsmart-mem, li.rt-gsmart-ghost) .role { margin-left: auto; padding-left: 8px; flex: 0 1 auto; min-width: 0; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+/* Smart edit: a member the change adds, and one it drops */
+.rt-gsmart-mem ins.mn { text-decoration: none; }
+.rt-gsmart-mem li.add .mn::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 1px 7px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.rt-gsmart-mem li.gone { color: var(--muted); }
+.rt-gsmart-mem li.gone > :first-child { opacity: .5; }
+.rt-gsmart-mem li.gone del { text-decoration-color: color-mix(in srgb, currentColor 70%, transparent); }
+.rt-gsmart-unmet { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.rt-gsmart-unmet li { display: flex; gap: 8px; overflow-wrap: anywhere; }
+.rt-gsmart-unmet li::before { content: ""; flex: none; width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--warn, #d9a43a); }
+.rt-gsmart-change { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rt-gsmart-more { flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; font-size: 12.5px; outline: none; }
+.rt-gsmart-more:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.rt-gsmart .acts { align-items: center; }
+.rt-gsmart .acts .grow { flex: 1; }
+.rt-gsmart-by { min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* what the draft under way is doing, and for how long */
+.rt-gsmart-busy { display: inline-flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.rt-gsmart-busy::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.6px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
+.rt-gsmart-busy > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rt-gsmart-busy .sec { flex: none; font-variant-numeric: tabular-nums; opacity: .8; }
+.rt-gsmart-change .rt-gsmart-busy { max-width: 55%; }
+@media (prefers-reduced-motion: reduce) {
+  .rt-gsmart-busy::before { animation-duration: 1.6s; }
+  .rt-gsmart-skel i { animation: none; opacity: .75; }
+  .rt-gsmart-idea { transition: background-color .15s ease, border-color .15s ease; }
+  .rt-gsmart-idea:active { transform: none; }
+}
+:root[data-motion="reduce"] .rt-gsmart-skel i { animation: none; opacity: .75; }
+:root[data-motion="reduce"] .rt-gsmart-idea:active { transform: none; }
 /* a shared group's preview: each member, and what it becomes here */
 .rt-gimp-hd { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .rt-gimp-hd b { font-size: 13px; font-weight: calc(600 + var(--ui-shift, 0)); overflow-wrap: anywhere; }

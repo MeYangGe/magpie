@@ -1100,6 +1100,51 @@ every route and field, not only its own tests.**
   or field; `grep -n` the parity map for the route before pushing.
 - Seen 2× (2026-11-11, 2026-11-12).
 
+**A test that bounds a process-wide counter takes the least of several
+rounds.** runtime.MemStats' TotalAlloc and Mallocs count every
+goroutine, another test's still at work included.
+- #8886 (12-02): kept model counts went red on ubuntu CI at 238800
+  bytes from os.Environ() sized by earlier tests' Setenv.
+- #7032 (12-04): one poll's 4.16 MB against a 3.55 MB bound on macOS
+  CI, red on main. 8c00b130f5 grows the session before each of five
+  polls and bounds the least; broken by hand, the least is 7.66 MB.
+- Seen 2× (2026-12-02, 2026-12-04).
+
+**What saves a file writes where it read it, not where a path names
+it at the end.**
+- #8960 (12-04): library.save() named library.json again at the write.
+  A sync or read that outlived a hub-on test saved that library over
+  the next test's, and TestWSLOwnFolderTargets found the hub on in its
+  own library on ubuntu CI. dc8b5fdcac keeps the file it was read
+  from; its test moves XDG_CONFIG_HOME between the load and the save.
+- When a red shows state the test never set, look for a load, slow
+  work, then a save that names its file again.
+- Seen 1× (2026-12-04).
+
+**A test that plays two processes runs the second as another process.**
+A `t.Setenv` meant for "another shell" is read by every goroutine of
+the one it runs in, a gateway it serves included.
+- #8967 (12-04): TestServingWritesDownWhereItListens served with
+  MAGPIE_ADDR pinned, then cleared it to ask what another shell is
+  told. The gateway's follow loop read the cleared variable, moved to
+  settings' 3425 and the note with it; red on ubuntu race CI, and on a
+  machine with 3425 free it took the real gateway's port. 3ac8a88781
+  starts the test binary again for the other shell; forcing the loop's
+  look after the old Setenv reproduces CI's failure.
+- Seen 1× (2026-12-04).
+
+**A new lookup of what this computer has installed is stubbed in every
+test that reaches it, not only the new feature's own.**
+- #8984 (12-04): 01e418f1ba and ddc68ac2ea had Air say "OpenCode isn't
+  installed here" from a PATH and IDE-folder lookup. Air's own tests
+  stubbed it; the every-agent drift and port tests didn't, so they
+  passed on the machine the change was run on, which has OpenCode, and
+  were red on mote's full run and on ubuntu CI. 733a49553b gives them a
+  sandboxed OpenCode.
+- Grep the tests that walk All() when an agent gains a lookup, and run
+  them where the binary isn't (mote has no opencode).
+- Seen 1× (2026-12-04).
+
 ## Red tests and releases
 
 **An injection that turns the old test red shows the cause could happen,
@@ -1232,6 +1277,16 @@ cause:
     fork for three days, until ubuntu CI went red at e2837854e. It
     landed unchanged in 3ff812e63, red 3 of 3 on the old test with a
     60ms late request.
+  - 12-04: a fifth time. yinwu01 posted three commits for #8062
+    (TestGatewayFollowsSharingChangedElsewhere: a child process held a
+    copy of the closed `[::]:P` listener between fork and exec, so the
+    move back to 127.0.0.1:P was refused on Linux) on 11-30, with a
+    forced-window reproduction red on the old tests. They sat four days
+    while ubuntu race CI went red on it again at 903ead17ac, and landed
+    unchanged in f1e95b4d77. The rule has been in the code standards
+    since 10-28; it is broken by a scan that never looks. On 12-04, 108
+    open issues had a patch or a fix branch in a comment. The tick that
+    checks main's reds searches their issues for one first.
   - One test's subtests were filed three times: #2169, #2711 and #2737
     are all TestTranslatedStreamKeepsClientAlive. Search the test's name
     before filing, and file per test.
@@ -1514,7 +1569,14 @@ files fail at base" passes any change while main carries that many.
   of the open ones, or fixes the file it touched. Measure a change by
   the reds it adds, test by test. A matching file count at base is not
   that measure.
-- Seen 1× (2026-11-16).
+- 12-04: f67b6f6e7b (local HTTPS trust) changed Settings' Network
+  part and named 18 GUI files red "the same way at origin/main", two
+  of them Settings files (settings-groups #8861, settings-search
+  #7605), and took none of them. It fixed the one red it added
+  (panel-shortcut), and said so. That day 591 "gui tests" issues were
+  open, none assigned: 85 opened since 12-01, 33 closed. The pile grows
+  by about 17 a day.
+- Seen 2× (2026-11-16, 2026-12-04).
 
 **Keep the issue open until the reporter's case works. Reopen when they say
 it doesn't.**
