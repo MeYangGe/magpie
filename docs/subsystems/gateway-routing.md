@@ -363,7 +363,11 @@ page opens it from History in a group's row menu or editor heading
 (`historySheet`): the versions newest first, each with the fields it
 changed, and the picked one told apart field by field from Now (or Now
 from the version before it), or from another version through Compare
-with…. `TestGroupHistory*`, `TestUnreadableGroupHistoryLeftAlone`,
+with…. A version is read as Go wrote it, so a list it leaves out when
+empty (`match`, `levels`, `accounts`, `keys` and the others marked
+`omitempty`) is an empty list there, and adding or removing one is told
+item by item (`histVal`; #9083, where the sheet threw and never opened).
+`TestGroupHistory*`, `TestUnreadableGroupHistoryLeftAlone`,
 `group-history.test.cjs`.
 
 ## Codex titles, descriptions, summaries and predictions
@@ -380,6 +384,26 @@ that as no title or no description (its side-turn helper's "empty" result,
 not an error) and keeps the thread's as it was. Title Off does not turn
 descriptions off, nor the other way round (cybercaius on Discord asked for
 the description's).
+
+Codex sends each side turn with the thread's whole tool set. A side turn
+magpie answers by a model of its choosing (`codexTitle`, `codexShaped`,
+`codexPrediction`) is marked in its context (`withSideTools`), and each
+try of it (`attempt`) is sent with none of those tools (`codexSideBody`):
+`tools: []` with `tool_choice: "auto"` as a compaction's request, and Lite's
+`additional_tools` item removed, since `fromLite` would lift its tools back.
+Offered them, models answered a title with `exec_command`, `stop:
+tool_calls` (#6910: Qwen Token Plan, WorkBuddy), or finished with
+`output: []` and only reasoning (#9096: OpenCode Go's
+deepseek-v4.1-flash), and Codex kept the first prompt as the name. A title
+turn keeps `set_thread_title` alone, the tool a Codex title hook offers
+(#4942), plain or in Lite's `functions` namespace; a call of it goes back
+to Codex as a normal turn's `function_call` item (`titleCallItems`), and a
+call of any other tool is no title. A try to a ChatGPT account, OpenAI's
+API, a `codex=as-sent` relay or another magpie's codex model goes with the
+tools as Codex sent them (`sideToolsKept`, the places `liteKept` keeps
+Codex's shape), and a turn of the conversation itself is never changed
+(`TestCodexSideToolsOnlyOnMagpiesSideTurns`). Codex's auto-review and
+memory turns, which have no such wrapper, go as sent.
 
 A model asked in another language may answer under a label in it:
 `标题：…`, `{"标题": "…"}`, `摘要：…`. The title, description and
@@ -733,6 +757,7 @@ rule. This changes the trace, not the candidates' routing order.
 - A plugin's window that says no models (`model`, `models`, `notModels`) but is named by a model id its provider serves counts that model only (`provider.namedModelWindows`): Google AI Studio's plugin (`@dorokuma/magpie-gemini-web`'s `ai-studio`) tells each model's cooldown as a window named after it, used 100 until it ends. Read as the whole account's, gemini-4-hydrogen's daily 429 held the account from every model till the reset, while argon still answered (WangYeruo on X). Its window for every model ("所有模型") stays the account's. A window kept this way has a `matches`, so `keepLast` doesn't write the reading down (`TestPluginWindowNamedByModelCountsThatModel`, `TestAIStudioModelDayRestsTheModel`).
 - An account is held at a usage cap (`capHeld`) or rested out of one model's pool (`pooled`). A key whose windows magpie reads (`provider.TakesUsageCap`: `readsKeyWindows`, OpenCode Go's 5 hours, week and month among them) takes the same cap by its key id (`AccountCaps`, `AccountWindowCaps`; @wanggenjidev on X) and is barred in `perKeyEvery` (`keyCapHeld`, `Provider.KeyCapHeld`) once a window is at it, as an account is, and back when that window renews. Windows not read yet, or a read that failed, hold nothing (`KeyAllowance` keeps the last good reading, `TestKeyUsageCapPassesTheKeyOver`). The key's row says what the cap holds: a Go key at its cap whose free models it leaves (`Provider.KeyCapLeaves`, `keyCaps[].free`) says "Paid models at its cap", names the free models in its title and isn't dimmed (`keyspend.js`; xzhih on X, #7773, `TestKeyCapLeavesGoFreeModels`, `key-go-free.test.cjs`). `CapCareful` and the one-turn-at-a-time rule near a cap are an account's only. A key is also held at its own spend cap (below).
 - A key at its spend cap ([providers](providers-accounts.md), `provider.SpendCap`) is barred in `perKeyEvery` (`spendHeld`) with a `capHold` whose `spend` is set: it is passed over and the provider's other keys and its fallbacks take the request. Routing's row says what it spent of its cap (`Weighed.SpendCap`, `Spent`, `SpendPeriod`, `SpendSince`, and `SpendAmount`, `SpendCur`, `SpendRate` for a cap set in yuan). With every candidate held, `cappedError` answers 429 naming each key, what it spent of its cap (in the cap's own currency, yuan when it was set in yuan) and when it is back (the next day or month, or not until a cap in all is raised), and the command that changes it, with `Retry-After` at the soonest; a cap in all gives none. A spend hold is not a usage cap: `capHeldOnly` leaves it out, so neither Stop at the caps (`CapStop`) nor Strict's `strictKeep` sends a request to a key past what it may spend. `TestKeySpendCapPassesTheKeyOver`.
+- A provider at one of its budgets ([providers](providers-accounts.md), `Provider.Budgets`, [`provider_budget.go`](../../internal/gateway/provider_budget.go), #1410) is barred in `perKeyEvery` (`budgetHeld`) with a `capHold` whose `budget` is set, every key of it at once: a group goes on to its next member and a model to its fallbacks. As a try begins `budgetTake` checks again and holds what the request is expected to cost (the larger of the provider's mean call in the window and the body at the model's input price, `budget.HoldPrice`) in `budgetFlight` until it ends, so parallel requests go past a budget by about one call (`TestBudgetHoldsParallelRequests`). With every candidate held, `cappedError` answers 429 in the API's own shape naming the provider, what it spent of which budget, that it is a local estimate, when it renews and `magpie provider budget`, with `Retry-After`; it is asked again by itself once the period renews (`TestBudgetRenews`). A usage log that can't be read holds the provider as "budget unknown" and is asked again a minute later: fail toward not overspending (`TestBudgetUnreadableLogHolds`). Embeddings, realtime and video (`onKeys`) and drawings are held at plan time but hold nothing in flight; `onKeys` answers the same 429 when every key is at its spend cap or the provider at its budget, where it sent the request on regardless before (`TestBudgetHoldsEmbeddings`, `TestKeySpendCapHoldsEmbeddings`). `TestBudgetPassesTheProviderOver`.
 - A 429 for want of rate or quota whose words name the model asked (`modelNamed`: OpenAI's "Rate limit reached for gpt-4o in organization …", Groq's "for model `…`", Gemini's QuotaFailure with the model in `quotaDimensions`, WJaunita45604 on X) rests that model on that key or account alone (`modelLimited`, `restID`), with its backoff and its sink, and the other models are asked straight. The name is matched as a whole id (`gpt-4o` is not `gpt-4o-mini`). A refusal that names no model, one for want of credit, and a plain failure still rest the key or account whole. Antigravity's quota refusal (`antigravityPoolSpent`: agy's "Individual quota reached … Resets in …" and "Third-party quota reached …", relayed by the agy-cli plugin, and Code Assist's "You have exhausted your capacity on this model") names no model but is the model's pool's, as Google counts Antigravity per pool (Claude and GPT, Gemini apart): it rests the model too, so the account's other pools are still asked and `timedHeld` doesn't answer them from the rest (BruceLu73129013 on X). Only on a Google sign-in (`googleSignIn`: Antigravity, Gemini CLI, and the antigravity and agy-cli plugins); another vendor's "individual quota reached" rests what it did (`TestCodexCompactCutSummaryFailsOver`). A key that passes the same refusal on, in the agy-cli plugin's own framing ("agy bridge: Antigravity quota reached: Individual …" or "Third-party …") or in Code Assist's words, which name the model, rests the model on that key too (`agyBridgeQuota`): a relay serving an agy-cli account, whose other models still answer (mayne_wong on X: it rested the whole key for 115h; `TestRelayAgyQuotaRestsTheModelOnTheKey`). Antigravity's bare words from a key, or a key's own quota, still rest the key (`TestRelayQuotaInOtherWordsRestsTheKey`). agy-cli's usage windows are display only (`aside`), so no reading narrows the rest for it.
 - A rest of one model alone (keyed by `restID`: a pool, a model not served, a paid model beside free ones) names that model in the trace (`Rest.Model`). The Routing page shows it on that model's rows only: the account's other models' rows on the stage, and the account's row under Accounts and keys, don't read as resting. The account's row names the models resting on a line of their own under what it has left, and its Try now lifts their rests. A kept request from before `Rest.Model` has the model on the end of `Rest.Key`, which the page reads the same (`restModel` in `plugins/routing/client.js`, #1960, `routing-model-rest.test.cjs`).
 - The Providers page shows a subscription account's rests in force on its row there too: `RestsUnder("<provider>@")` lists them, `providerJSON.accountRests` gives them by user in lower case (the account's own, and each model's, with `Rest.Model`, `Until`, `By` and the vendor's words, `Rest.Error`), and the row's line says which model, why and when it is back, with the vendor's words, what the rest means and what Try now does in the card settingshints.js shows on hover or focus (on a touch screen the words stay beside it; canlee886 on X: agy's sentence beside every model's chip made the row tall), with Try now lifting it by its key (`accountRestLines` in app.js). Before, only a key's rest showed there, and a WorkBuddy AI account whose model rested on a 429 "将在 … 重置" read as fine, its credits 82% left (maxleebeta on Discord; `TestRateLimitedModelListedUnderAccount`, `TestAccountRestsInProviderState`, `account-rest.test.cjs`).
@@ -2330,6 +2355,51 @@ served by the realtime route as other DashScope hosts are. Covered by
 `TestTokenPlanTranscribes`, `TestTokenPlanMakesVideos` and
 `TestDashScopeVideoBody`.
 
+Volcengine Ark's Agent Plan (the `volcengine` preset's `agent` region)
+names its speech models the same way: `doubao-seed-tts-2.0` in
+`Speakers`, `doubao-seed-asr-2.0` in `Transcribers` (Hank on Discord).
+The plan serves them at `openspeech.bytedance.com` (`openSpeechRoot`), not at
+Ark, and its page warns that `ark.cn-beijing.volces.com/api/v3` bills
+them separately. So a key whose base is an Ark host's `/api/plan/…`
+(`volcAgentPlan`) is sent there for these two models
+([`speech_volcengine.go`](../../internal/gateway/speech_volcengine.go),
+`volcSpeechResource`, both `nativeAt`s). Both requests are signed with
+`X-Api-Key` (the plan's key), `X-Api-Resource-Id` (`seed-tts-2.0`,
+`volc.seedasr.sauc.duration`) and `X-Api-Request-Id`, with no Bearer
+(`vendorAsk.sign`, used in place of `p.Sign`):
+
+- **Text to speech** (`speechRequest.volcSpeech`): `POST
+  /api/v3/plan/tts/unidirectional` with `req_params`:
+  - `text`;
+  - `speaker`: the caller's voice, or `zh_female_vv_uranus_bigtts` for an
+    OpenAI name or none;
+  - `audio_params.format` (mp3 by default, ogg_opus for opus, pcm for pcm
+    and wav) at 24 kHz, with `speed` as `speech_rate` (-50 to 100);
+  - `instructions` as `additions`' `context_texts`.
+
+  The answer is one JSON object a line. Each `data` piece is decoded and
+  joined; `20000000` ends it; any other code above 0 is the error. A WAV
+  is the PCM with its header added. aac, flac and `stream_format: sse` are
+  refused with a 400 before openspeech is asked.
+- **Speech to text** (`audioForm.volcTranscription`, `sauExchange`, over
+  `vendorAsk.exchange`): a websocket to `/api/v3/plan/sauc/bigmodel_nostream`,
+  also with `X-Api-Connect-Id` and `X-Api-Sequence: -1`. It uses the binary
+  frames of the plan page's sample (`sauFrame`, `sauRead`):
+  - first the full request, with the format (wav, pcm, ogg or mp3, from
+    the file's name or type), the WAV header's rate, bits and channels, and
+    `language` when it is a locale;
+  - then the file in 6400-byte pieces, numbered from 2, the last with flags
+    3 and its number negated, sent without the sample's 200 ms pause.
+
+  The server's last answer (`result.text`, `audio_info.duration` in ms) is
+  given back as OpenAI's json, text or verbose_json. An error frame (type
+  15) is a 502 with its code and message. srt, vtt, another format and
+  `/v1/audio/translations` are refused with a 400.
+
+Covered by `TestAgentPlanNamesItsSpeech`, `TestAgentPlanSpeaks` and
+`TestAgentPlanTranscribes`. The tests run against a fake openspeech server
+and check that nothing reaches Ark.
+
 Vertex AI's Gemini embedding models (`gemini-embedding-001`,
 `gemini-embedding-2`…, `google/` taken off) have no OpenAI-style
 `/embeddings` there, so `/v1/embeddings` for one is asked on the model's
@@ -2651,9 +2721,19 @@ The page ([`plugins/routing/client.js`](../../internal/gui/assets/plugins/routin
 `liveParts`, `paintLive`) shows the numbers on a request in flight's row
 and beside the account answering it, changed in place each second; after
 15 s with no content the account's dot stops pulsing. Nothing stays once
-the request is done. `TestLiveCountsARealStream` and the other tests in
-[`live_test.go`](../../internal/gateway/live_test.go), and
-`routing-live-bytes.test.cjs`.
+the request is done. Since every write bumps the route's `Seq`, each
+trace answer under load carries every request in flight again; an answer
+in which only those numbers moved (`liveOnly`: `seq`, `bytes`,
+`contentAt`, `estTok`, no number grown a digit or a unit, `liveShape`,
+the same totals, no route new or gone) paints them in place
+(`paintNumbers`) instead of drawing the page whole, so the cost stays
+flat as requests in flight grow (9Unscientific on X). Past the 60 routes
+the page keeps, the oldest in flight are sent again and dropped at once
+each answer; they are neither new nor played. `TestLiveCountsARealStream`
+and the other tests in
+[`live_test.go`](../../internal/gateway/live_test.go),
+`routing-live-bytes.test.cjs`, `routing-live-numbers-only.test.cjs` and
+`routing-past-sixty.test.cjs`.
 
 ### A session's output speed
 
@@ -2783,9 +2863,10 @@ flat (`TestChatPageHeadClass`, `chat-page-heading.test.cjs`).
   as taken; now it says what it takes, and to save a Word or PowerPoint
   file as PDF and a spreadsheet as CSV first (`chatPageEdits`, #8544,
   `TestChatPageUnsupportedFileExplainsFormats`).
-- Voice input and read-aloud (`/v1/tools/asr`, `/v1/tools/tts`) use the
-  first speech-to-text or text-to-speech model a provider serves, and say
-  so when there is none.
+- Voice input and read-aloud (`/v1/tools/asr`, `/v1/tools/tts`) use
+  Settings › Models › Speech's model (`AudioModel`: Automatic is the
+  first speech-to-text or text-to-speech model a provider serves), and
+  say so when there is none or it is off.
 - A LazyCat box's manifest makes `/deepseek-chat` public, as it does the
   key page, for a key's holder who isn't signed in to the box
   (docs/reference.md).
@@ -4234,6 +4315,35 @@ before has Seedance among its chat models until the next fetch;
 `customVideomakers` still counts any Seedance id an Ark key lists or
 picks as a video model.
 
+Settings › Models › Speech (`#speechList`, under Images; Hank on
+Discord: pick the speech models as the image one is picked) has two rows,
+Speech to text and Text to speech, each Automatic, Off or a model
+([`speech_pick.go`](../../internal/gateway/speech_pick.go)).
+`settings.SpeechToText` and `settings.TextToSpeech` hold "", "off", a
+provider/model or a group ref. `AudioModel(kind)` is what every route
+that asks for no model in particular takes: the chat page's voice input
+and read-aloud (`chatASR`, `chatTTS`), a page's dictation and tts
+(`_api/dictation`, `_api/tts`), Quick check, and a `/v1/audio/speech`
+body or `/v1/audio/transcriptions` (and translations) form that names
+no model, which was a 400 "name the model" before and is now served by
+it (a form gets a `model` part, `audioForm.unnamed`). A request that
+names a model is served as named. Automatic is `FirstServing(kind)` as
+before. A pick is taken while `AudioMissing` finds it among
+`ServingAll(kind)` (FirstServing's models, each once) or, for a group,
+while a member serves that API (`AudioGroup`); otherwise the row says it
+is missing and Automatic serves meanwhile. Off makes those routes answer
+that it is off in Settings (`audioUnset`), and the check says "Speech to
+text is off" / "Text to speech is off". A save of a model that doesn't
+serve that API is refused (settingsapi), and a renamed provider's pick
+follows it (`rename_refs.go`). The lists (`speechToTextModels`,
+`textToSpeechModels`, `audioRefs` in `internal/gui/speech_models.go`)
+are `ServingAll` in its order, then the groups with such a member; the
+rows are drawn by `visionpref.js` (`renderSpeech`).
+`TestSpeechPickServesEveryRoute`, `TestSpeechPickServesPages`,
+`TestSpeechPickOff`, `TestSpeechPickMissing`, `TestSpeechPickGroup`,
+`TestSpeechModelsListed`, `TestSpeechPicksChecked`,
+`speech-pick.test.cjs`.
+
 Covered by `TestHiddenDrawerLeavesListsButStillDraws`,
 `TestImageModelsHidden`, `internal/gui/tests/image-models-hide.test.cjs`,
 `TestHiddenVideomakerLeavesListsButStillFilms`, `TestVideoModelsHidden`
@@ -4346,6 +4456,14 @@ the row of the entry that id reaches, with its label, under the bare id.
   only the list changes. For Claude Code's discovery a bare row is then the
   model's only row, so one it wouldn't keep is listed by its alias, not
   left out. Off clears Only too.
+- Cindy's key under Only keeps a routing group's own id, `group/fast` or
+  `auto/glm-5.3`, where another client gets the bare id, still in place
+  of the rows that bare id stood for. Cindy files a model under the maker
+  its id names (the part before the slash, else `deepseek-*`, `gpt-*` …,
+  else a nameless 对话), so groups listed as `fast` and `glm-5.3` sat
+  among one maker's models and none read as a group (jnetuuuuu on X).
+  `TestCindyGroupsKeepTheirIDsUnderOnly` in
+  [`cindy_groups_test.go`](../../internal/gateway/cindy_groups_test.go).
 - Tests: `TestBareModelIDsReporterCase` (Codex `gpt-5.6-sol` listed bare and
   answered on Chat, Responses and Messages, the list unchanged when off),
   `TestBareModelIDsShared` (several providers, found groups on and off, a
