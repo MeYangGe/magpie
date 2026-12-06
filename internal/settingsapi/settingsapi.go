@@ -28,7 +28,7 @@ import (
 // written.
 var Keys = []string{
 	// Appearance
-	"theme", "contrast", "accent", "colorblind", "reduceMotion", "noBird", "noSavings", "lang", "uiFont", "codeFont",
+	"theme", "contrast", "accent", "colorblind", "reduceMotion", "noBird", "noSavings", "lang", "uiFont", "codeFont", "fallbackFont",
 	// the tray, the Dock and this computer
 	"tray", "dock", "dockWindow", "dockNever", "lightweight", "gpuRendering", "keepAwake", "keepAwakeDisplay",
 	"noWSLAgents", "sessionTerminal", "signInLinkOnly", "quitNoAsk", "restoreOnQuit", "name",
@@ -182,6 +182,9 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	}
 	if _, sent := fields["codeFont"]; !sent || web {
 		in.CodeFont = cur.CodeFont
+	}
+	if _, sent := fields["fallbackFont"]; !sent || web {
+		in.FallbackFont = cur.FallbackFont
 	}
 	// and pages from before it do not send how often a refusal is asked
 	// again, which null sets back to every one left
@@ -435,6 +438,8 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.PluginPagesFolded = cur.PluginPagesFolded // and folded under their heading (nav/fold)
 	in.NavFolded = cur.NavFolded                 // the sidebar's other groups folded (nav/fold)
 	in.ProviderGroups = cur.ProviderGroups       // the Providers page's own groups (providers/groups)
+	// and where its Ungrouped goes among them, folded or not (the same route)
+	in.ProviderUngroupedAt, in.ProviderUngroupedFolded = cur.ProviderUngroupedAt, cur.ProviderUngroupedFolded
 	// and what the tray panel's Allowances tab leaves out, set there
 	in.PanelUsageHidden = cur.PanelUsageHidden
 	// and the clients the Usage page's Agents list leaves out, set there
