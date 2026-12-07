@@ -1035,7 +1035,15 @@ A tunnel that forwards bare TCP (frp's `tcp`, `ssh -R`, socat) adds no header
 and can't be told from an agent here: point it at this computer's LAN
 address with sharing on, not at loopback. A proxy here that signs its
 clients in itself can be trusted with `MAGPIE_TRUST_PROXY=1`, which keeps
-what it forwards local, as before.
+what it forwards local, as before. The refusal names each forwarding header
+that came and its value. Trae CN's custom models arrive this way with no
+proxy of the user's: Trae's servers make the call and Trae's client here
+replays it, with an `X-Forwarded-For` of an address on Trae's side
+(#3439, #5073), so it needs sharing and a gateway key too. No header's
+value makes a request local: a client behind a tunnel can write
+`X-Forwarded-For: 127.0.0.1` itself, and a proxy here in front of
+another (a tunnel into nginx with `X-Forwarded-For $remote_addr`) puts
+loopback in it for everyone.
 
 To let other computers in only from some addresses, list them as IPs and
 CIDR ranges in **Settings → Network and sharing → Allowed addresses**, or in
@@ -4359,6 +4367,9 @@ subscription's sign-in installed (Cursor's, Devin's), when it finds no
 agents on its machine, and with `magpie web --gateway`. *Settings › General › Gateway mode* picks Automatic,
 On or Off for this machine (it wins over both); Off brings every page back.
 The app's own window is never in gateway mode.
+`magpie tui` decides it the same way (`magpie tui --gateway` for the flag)
+and then has no Agents page; in gateway mode, or with no agent to set on
+its machine, it opens on Providers.
 
 For a bind-mounted configuration directory, the directory must be writable by
 the non-root container user (uid 65532):
@@ -4570,7 +4581,7 @@ gateway translates.
 ```sh
 magpie                          # open the app: a window plus the menu bar icon
 magpie tray                     # menu bar icon only (use this in your login items)
-magpie tui                      # the same thing, in the terminal; serves the gateway while open when no other magpie does
+magpie tui                      # the same thing, in the terminal; serves the gateway while open when no other magpie does; --gateway
 magpie web                      # the app's window in a browser (WSL, a server over SSH); --lan, --addr, --no-open, --gateway, --tls-cert/--tls-key
                                 # (a new key each run; MAGPIE_WEB_KEY keeps one, for a page run as a service)
                                 # (in a LazyCat app, MAGPIE_WEB_SIGN_IN=lazycat lets the box's administrators in without it)
@@ -4610,7 +4621,7 @@ magpie settings set noBird on   # checked and saved as the window saves it
 magpie settings set redactWords acme,globex
 magpie settings reset theme     # back to its default
 magpie settings set dayStart 4   # a day starts at 4:00 (0 to 6): the Usage page and daily and monthly key caps cut days there; the Sessions page does not yet
-magpie settings set timeZone Asia/Shanghai   # this magpie's days and times in that zone, not the computer's: Usage, Sessions, the TUI and CLI, key caps, the menu bar, quota alerts, and every time the window shows; reset follows the system
+magpie settings set timeZone Asia/Shanghai   # this magpie's days and times in that zone, not the computer's: Usage, Sessions, the Routing page's days, each card's credits per day, the day card, the TUI and CLI, key caps, the menu bar, quota alerts, and every time the window shows; reset follows the system
 
 magpie quota                    # what is left of every subscription, plan and key balance
 magpie quota refresh codex      # read Codex's cards again now (once per 30s)
@@ -5156,8 +5167,8 @@ What magpie set on your agents:
 The gateway and usage:
 
 - `usage.jsonl` — one line per request: the Usage page's numbers
-- `routing/` — each day's routing attempts (`<date>.jsonl`), the Routing
-  page's history
+- `routing/` — each day's routing attempts (`<date>.jsonl`, the day in
+  magpie's time zone), the Routing page's history
 - `affinity.json` — which key or account answered each conversation, so a
   restart keeps it there while the vendor has it cached
 - `turn-rules.json` — what a smart group's rules decided for each
