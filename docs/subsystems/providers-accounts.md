@@ -232,35 +232,53 @@ A `remote-magpie` provider derives Chat, Responses, Messages and System One
 bases from one address (`remoteMagpieEndpoints` in
 [`remote_magpie.go`](../../internal/provider/remote_magpie.go)). Its model
 list requests images, videos and decisions with `X-Magpie-Drawers`,
-`X-Magpie-Videomakers` and `X-Magpie-Deciders`. The gateway includes these
-only when asked, with `kind` of `image`, `video` or `decision`. An image
+`X-Magpie-Videomakers` and `X-Magpie-Deciders`, and embedding, rerank,
+speech and transcription models with `X-Magpie-Serving`. The gateway
+includes these only when asked, with `kind` of `image`, `video`,
+`decision`, `embedding`, `rerank`, `speech` or `transcription`. An image
 or video row its own Automatic never picks (a WorkBuddy plan's, each image
 or video its credits) says `magpie_picked_only`, kept as
 `catalog.Model.PickedOnly` and passed on down a chain of magpies, so the
 other magpie's `AutoDrawer` and `AutoVideomaker` don't pick it either; it
 draws there when picked in Settings › Models › Images or named
 (hxy920830 on X, `TestRemoteMagpieDrawsWithWorkBuddy`). Any other
-client asks for image, video, embedding and rerank models with `?kind=`
-(`chat`, `image`, `video`, `embedding`, `rerank`, comma separated, or
+client asks for image, video, embedding, rerank, speech and
+transcription models with `?kind=` (`chat`, `image`, `video`,
+`embedding`, `rerank`, `speech`, `transcription`, comma separated, or
 `all`; `listKinds` in
 [`gateway.go`](../../internal/gateway/gateway.go)); without it the list is
 chat models alone, so no agent's chat picker offers an image or video
 model, and an unknown kind is a 400 (axelburks on Discord;
-`TestModelsListMediaOnlyWhenAsked`). Embedding and rerank entries are
+`TestModelsListMediaOnlyWhenAsked`). A gateway key whose owner set it
+to (`access.Key.Kinds`, "kinds-key", Advanced › Models listed; never
+the sharing key) is listed as Cherry Studio is, for an app that can't
+ask (hanzai on Discord), and `GET /v1/models/{id}` finds an image, video
+or retrieval model by its id (`otherKindModel`); both through the same
+held-key filters (`TestGatewayKeyListsImageModelsWhenSet`). Embedding and rerank entries are
 `retrievalObjects`: every on provider's `RetrievalModels` (its fetched
 list's `Serves` models and its preset's), as `provider/model`, with
 `supported_endpoint_types` `embeddings` or `jina-rerank`, less disabled
-models and those a held key can't reach. Cherry Studio, which can't ask,
-gets every kind; a remote magpie asks by its headers, not `?kind=`, so
-its list is unchanged (@rfiacne on X;
-`TestAddedProvidersRetrievalModelsListed`). A provider's editor lists the
+models and those a held key can't reach; speech and transcription
+entries are the same for each provider's `AudioModels` of that kind
+(`servedModels`), with no `supported_endpoint_types`. Cherry Studio,
+which can't ask, gets every kind but speech and transcription
+(@rfiacne on X; `TestAddedProvidersRetrievalModelsListed`). A remote
+magpie asks for all four by `X-Magpie-Serving` (`provider.ServingHeader`),
+and its list keeps each such row's `kind` as the model's `Serves`
+(`catalog/live.go`), so they are in its Settings › Models › Speech lists
+and its embedding and rerank routes, never among its chat models (Hank
+on Discord: image and video models came across, TTS and ASR didn't;
+`TestRemoteMagpieServesItsAudioAndRetrievalModels`). A provider's editor lists the
 same models read only, as Embedding models and Rerank models
 (`embedIds`/`rerankIds`, `retrievalRows` in app.js), and its models for
 `/v1/audio/transcriptions` and `/v1/audio/speech` as Speech to text and
 Text to speech, by their local ids and names (`transcribeIds`/`speechIds`,
 `audioNames`; `provider.AudioModels`: the user's own models, a plugin's
 list, the vendor's and the preset's, judged by the vendor's id a local one
-stands for; #8073), the add form's Fetch models too. A model whose id says
+stands for; #8073), the add form's Fetch models too. A plugin's model is
+judged by what its plugin says it gives first (`PluginServing`): audio
+alone is speech whatever its id, and audio beside anything else is never
+speech for a `tts` in its id (#8663). A model whose id says
 neither is listed there once the user marks it a Speech model or a
 Transcription model (a chip's right-click *Makes…*, settings'
 `ModelKinds`, `Provider.ServesOf`), and one marked an image or video model
@@ -384,6 +402,24 @@ and a `prompt_feedback.block_reason` with no answers is a 400 saying why
 decision list. `TestGoogleDecideWire`, `TestGoogleKeyDecides`,
 `TestGoogleSystemOne`, `TestGoogleDecisionsTakesImages`,
 `TestGoogleDecisionKeyLists`, `TestSystemOneAudio`.
+Google takes a question key of 1 to 64 of `[A-Za-z0-9_-]` and a choice's
+option id of 1 to 128 characters (512 UTF-8 bytes) with no leading or
+trailing space, control character or non-ASCII space, and turns a longer
+one away, failing the whole call; a Clef on Workers AI takes a question
+id of up to 100 of `[A-Za-z0-9_.-]`. Every decision call
+(`postDecideSent`, `AskSystemOne`) goes through `DecideAskNamed`, which
+renames for that vendor only what it would turn away: an option to its
+text's first 100 characters (at most 120 bytes) and "…", a number after
+where two meet, its whole text the description, before what the caller
+said of it; a question to a plain key. `DecideNames.Answer` puts the
+caller's names back in the answer's choice, probabilities and keys.
+Before, a routing group's intents written as paragraphs went as option
+ids and every turn's classifier call was Google's 400 "must have an id
+of at most 128 characters" (jwaitq on Discord). OpenAI, Vercel and Jev
+document no such limit, so their keys go as they are.
+`TestDecideNamesGoogleLongOptions`, `TestDecideNamesQuestionKeys`,
+`TestDecideNamesOptionsApart`, `TestDecideNamesKeepTakenKeys`,
+`TestGoogleClassifierLongIntents`.
 A routing rule's classifier set to an OpenAI API key's `gpt-6-luna`
 (`api.openai.com`; not Azure, a relay listing the id, a ChatGPT sign-in, a
 plugin, another magpie or a provider with a decision API of its own) is
@@ -802,7 +838,13 @@ files are not rewritten: an old `provider/<own id>` still resolves and is
 asked for as it is. A gateway key held to either id passes for both
 (`modelAllowed`). A group's `match` pattern is left as the user wrote it.
 Usage records the model by the listed id and `served` by the vendor's;
-the price is the own id's first (`ListPrice`). `TestModelIDListedAndAskedForByOwn`,
+the price is the own id's first (`ListPrice`). Account allowances, routing
+caps and near-cap checks match the provider's own id (`candidate.windowsModel`)
+while a key's quota groups keep the listed id. The ledger uses the source
+provider's ids for holds, dry runs and spend reckoning
+(`QuotaWindow.CountsCall`, `OwnModelIDs`), including calls shared with another account on the same plan;
+user quota groups still count their listed ids (#8661).
+`TestModelIDListedAndAskedForByOwn`,
 `TestModelIDLatestWins`, `TestModelIDMovesTheUsersRefs`,
 `TestLocalModelIDOnEveryRoute`.
 
@@ -912,7 +954,8 @@ leave out a window whose calls fall in one of the account's dry runs, since a
 call answered there may have been paid from credits or extra usage (#2010,
 NorethSea). A dry run is its window's, kept under the window's line name
 (`LineName`, as history keeps it), and only a call that window counts
-(`CountsIn`) falls in it: a Gemini call answered while Antigravity's
+(`CountsCall`, by the provider's own id, except for user quota groups) falls
+in it: a Gemini call answered while Antigravity's
 Claude & GPT pool read none was paid from Gemini's pool, and left every
 Gemini row "not enough data" (tmr11235 on X). A known vendor reset ends a dry run, even when the next poll sees
 the refill later, and a following dry run starts no earlier than that reset,
