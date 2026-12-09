@@ -537,7 +537,12 @@ setting, and TestEveryAgentInLibrary (internal/library) every agent.
   check now also runs where agents are added: internal/agent's
   TestEveryAgentNamedForTheLibrary fails on an agent that targetOf's
   cases and noLibrary both leave unnamed.
-- Seen 3× (2026-11-11, 2026-11-15, 2026-11-17).
+- 12-09: 7e9e7d515a and 7ba8026897 added two QuotaSpan fields, ran
+  chosen internal/provider tests by name, and left that package's own
+  TestQuotaSpanCarriesEveryWindowField red on CI (#9617). Both bodies
+  carry the same run record word for word.
+- Seen 4× (2026-11-11, 2026-11-15, 2026-11-17, 2026-12-09). The rule is
+  acceptance criterion 3 in the code standards ("Run `./...`").
 
 **A byte-for-byte check of a stream allows what the protocol allows,
 and its failure message counts against what it compared.**
@@ -569,6 +574,21 @@ and its failure message counts against what it compared.**
 **An edit to a file a cache is keyed by costs every user a rebuild** is
 in the code standards since 12-08. See
 [Moved to the code standards](#moved-to-the-code-standards).
+
+**Bytes shared without a copy keep a check that runs in every test.**
+- 9fcc45b9e2 (12-09) made Recent calls hold the request body through
+  unsafe.String instead of a copy, which is right only while nothing
+  writes the bytes after. Its probe ran on chosen test groups and was
+  dropped with the guard test, "since no break of these could make it
+  red". The pooled buffers in the same commit kept theirs:
+  passbuf.go fills a returned buffer with 0xA5 whenever
+  testing.Testing().
+- The review ran the dropped probe over the whole gateway suite on
+  mote: 15,754 shared bodies, none changed. That holds today, and
+  nothing will say so when a later change writes into a body.
+- Keep the probe in the tree behind testing.Testing() (keep a copy,
+  compare at TestMain's end), so every later run checks it.
+- Seen 1× (2026-12-09).
 
 **A full run gives the slow packages room.** `go test ./...` at the default
 10m timeout times out in internal/gateway (#2108), and under load in
