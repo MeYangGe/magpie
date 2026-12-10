@@ -821,7 +821,8 @@ type Settings struct {
 	// VisionEffort is how hard the Image recognition model thinks as it
 	// reads an image (MOMO on Discord): a level of catalog.EffortRank,
 	// fitted to the model's own levels when it is asked, or empty for
-	// magpie's choice, the least the model has (gateway.visionEffort).
+	// magpie's choice, thinking off, or the least the model has where it
+	// can't go without (gateway.askVisionWith).
 	VisionEffort string `json:"visionEffort,omitempty"`
 	// Translate is the model the Plugins page's and the Library's listings
 	// are translated into the window's language with (Timzevk on X): a
@@ -2325,6 +2326,26 @@ func (s Settings) ForAgent(kind string) Settings {
 func (s Settings) GrokOwnCompact() bool {
 	_, own := s.AgentCompacts["grok"]
 	return !own && s.CompactAt == 0 && !s.FullContext
+}
+
+// FullWindowChosen says the user turned Full window on for the agent whose
+// lists go by kind (Agent.ListsFor): its own Long conversations, else the
+// one for every agent. Only the agents Full window speaks to count: Codex,
+// Claude Code and Claude Desktop's Code tab, which runs Claude Code under
+// Claude Code's, Grok Build and Kigi. Grok Build and Kigi running to the
+// whole window by magpie's default (ForAgent) is not the user's choice.
+func (s Settings) FullWindowChosen(kind string) bool {
+	switch kind {
+	case "claude-desktop":
+		kind = "claude"
+	case "codex", "claude", "grok", "kigi":
+	default:
+		return false
+	}
+	if c, own := s.AgentCompacts[kind]; own {
+		return c.Full
+	}
+	return s.FullContext
 }
 
 // Compact is where a conversation on a longer window is compacted when

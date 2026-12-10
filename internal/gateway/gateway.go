@@ -59,13 +59,47 @@ const Token = "magpie"
 // go out as the AI SDK's ("ai-sdk/openai/…"), with nothing of Alma's own.
 func TokenFor(agent string) string { return Token + "-" + agent }
 
+// keyNamed is the agent r's key names (TokenFor), and whether it is one
+// naming an agent at all: a Claude Code config folder's (claudeFolderOf)
+// names none, being the plain token's but for the folder it tells apart,
+// so its requests are read as the plain token's are (its User-Agent's
+// agent, Claude Code's, its hook scripts' none).
+func keyNamed(r *http.Request) (string, bool) {
+	id, ok := strings.CutPrefix(callerKey(r), Token+"-")
+	if !ok || claudeFolderID(id) {
+		return "", false
+	}
+	return id, true
+}
+
+// claudeFolderOf is the Claude Code config folder's row (claude#<name>,
+// beside the claude row: a Claude Code run with CLAUDE_CONFIG_DIR at
+// ~/.claude-<name>) r's key names, "" for any other key. magpie gives
+// each folder's Claude Code TokenFor(that row), so a request of it is
+// held to the accounts the row is set to (agentHeld); it is counted as
+// Claude Code's all the same (keyNamed).
+func claudeFolderOf(r *http.Request) string {
+	if id, ok := strings.CutPrefix(callerKey(r), Token+"-"); ok && claudeFolderID(id) {
+		return id
+	}
+	return ""
+}
+
+// claudeFolderID says id is a Claude Code config folder's row's:
+// claude#<name>, claude-magpie's launch folder (claude#launch, which
+// is wired with the plain token) aside.
+func claudeFolderID(id string) bool {
+	name, ok := strings.CutPrefix(id, "claude#")
+	return ok && name != "" && name != "launch"
+}
+
 // agentOf is the agent a request came from: the one its token names
 // (TokenFor), else the one its User-Agent does.
 func agentOf(r *http.Request) string {
 	if id := pathAgent(r); id != "" {
 		return id
 	}
-	if id, ok := strings.CutPrefix(callerKey(r), Token+"-"); ok && id != "" {
+	if id, ok := keyNamed(r); ok && id != "" {
 		if id == T3Key && fromClaudeCode(r.Header) {
 			// the Claude Code T3 Code runs as magpie's instance, given a
 			// key of its own only to be told apart (t3_thread.go): counted
@@ -152,7 +186,7 @@ func claudeCodeInside(r *http.Request, agent string) bool {
 	if pathAgent(r) != "" {
 		return true
 	}
-	id, ok := strings.CutPrefix(callerKey(r), Token+"-")
+	id, ok := keyNamed(r)
 	return ok && id != ""
 }
 
@@ -249,7 +283,7 @@ func startedByAgent(r *http.Request, agent string) bool {
 	if pathAgent(r) != "" {
 		return false
 	}
-	if _, ok := strings.CutPrefix(callerKey(r), Token+"-"); ok {
+	if _, ok := keyNamed(r); ok {
 		return false
 	}
 	return agent != "claude-desktop" && agent != "cursor-local" && agent != ScienceID && !usage.IsAgent(agent)
@@ -2157,7 +2191,9 @@ func videomakerObjects(r *http.Request) []map[string]any {
 // Studio's new-api provider reads the model's kind from (listModels.ts
 // ENDPOINT_TYPE_ALIASES: "embeddings", "jina-rerank"); an audio model's
 // has no such word, and says none. Models disabled in magpie are left
-// out, and a gateway key held to some models or accounts is told of those
+// out, and so are those unticked in their provider's editor
+// (provider.HiddenAPIModels; a request that names one is still served),
+// and a gateway key held to some models or accounts is told of those
 // alone, as its chat list is (#2579).
 func retrievalObjects(r *http.Request, kind string) []map[string]any {
 	who, held := keyListHolds(r)
@@ -2177,7 +2213,7 @@ func retrievalObjects(r *http.Request, kind string) []map[string]any {
 			continue
 		}
 		for _, m := range servedModels(p, kind) {
-			if _, off := modelOff(p, m.ID, p.ID+"/"+m.ID); off {
+			if _, off := modelOff(p, m.ID, p.ID+"/"+m.ID); off || p.APIModelHidden(m.ID) {
 				continue
 			}
 			if held && (!modelAllowed(who, p, m.ID) || !accountServes(who, p, m.ID)) {
@@ -4281,6 +4317,24 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		inOrder = routingOf(g.Routing) == provider.Ordered
 	}
 	cands, pl, aff, stuck := affine(scope, mode, rotate, spread, inOrder, hit != nil && hit.Ended > 0, r.Header, from, body, plain, cands, pl)
+	if isGroup && g.NoReroute && mode == provider.AffinityStrict && aff.Why == "gone" {
+		// the key or account a strict conversation is on is gone from
+		// the group, and the user set it to be refused then, not routed
+		// anew: on another account it reads the old one's history in a
+		// cache of its own (Anifalak on Discord). A 400, which agents
+		// don't retry; a new conversation is routed as usual
+		call.Status, call.Error = 400, "strict conversation's account gone"
+		// on the Routing page with the group and why, not as one
+		// turned away before routing (turnedAwayRoute)
+		rt := s.trace.beginFor(r, Route{Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Kind: call.Kind, For: call.For, Model: call.Model, Provider: p.ID, Group: group, Affinity: aff})
+		s.trace.update(rt, func(t *Route) {
+			t.Done, t.Status, t.Error, t.Millis = true, call.Status, call.Error, time.Since(start).Milliseconds()
+		})
+		call.Route = rt.ID
+		writeError(w, from, 400, goneError(g.Name, aff))
+		turnedAway()
+		return
+	}
 	if from == provider.Responses {
 		// what this request carries sealed that wasn't known came in
 		// the reply of the conversation's last answerer (sealedWho)
@@ -4994,7 +5048,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				_, ended, back := s.lanes.out(c.who())
 				if nearCapAgain(r.Context(), c, nearUsed, nearAhead, held, ended) {
 					// every turn back before it was read is in it
-					s.lanes.readThrough(c.who(), back)
+					s.readTold(c.who(), back)
 				}
 				nearDone = done
 				// let in, the turn is out on the account from here, as a turn
@@ -6175,7 +6229,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// left out: its writer's refusal goes back as it came (#1099)
 			if !ok && checkpoint == nil && !s.compactsNatively(c.p, c.model) {
 				resealed = 3
-				if b, ok = withoutCompaction(body); ok {
+				if b, ok = withoutRefusedCompaction(body); ok {
 					refused(stuck, c.vendor(), attemptBody, b)
 				}
 			}
@@ -7299,7 +7353,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// is booked at it, in the Routing and Usage views, though
 				// the agent's 200 went out before it
 				if named := failedNamed(hw.header, namedStatus([]byte(call.Error))); named >= 400 {
-					call.Status = named
+					// the try too, as a held try's failure is: the last
+					// one was booked 200 with its rests' 429 before it
+					// (#9464)
+					call.Status, try.Status = named, named
 				}
 			}
 		} else if call.Status < 400 {
