@@ -23,6 +23,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/catalog"
@@ -400,6 +402,13 @@ type Provider struct {
 	// by its file id (gateway's deepseek_files.go, #5407).
 	ImageFilesOff bool `json:"imageFilesOff,omitempty"`
 
+	// NativeFetch, `native-fetch=on`, lets DeepSeek's own Anthropic API
+	// read pages in search turns: client-tool-free thinking turns swap
+	// web_search* for DeepSeek's native web tools, and turns with client
+	// tools or thinking off offer web_fetch backed solely by DeepSeek's
+	// Fetch API. Off by default.
+	NativeFetch bool `json:"nativeFetch,omitempty"`
+
 	// Flex, `flex=on`, asks Volcengine Ark's pay as you go at its Flex
 	// tier (在线推理（低优）, ArkFlexTier): service_tier "flex" goes in
 	// every Chat, Responses and Messages request a key of it sends to
@@ -646,13 +655,24 @@ type Provider struct {
 	// windows each account the user capped is used to at most, by its name
 	// in lower case: past it, routing takes the account for used up until
 	// the window renews (see account_caps.go). One not in it has no cap.
+	// A share with a decimal keeps its whole percent here, rounded down,
+	// and itself in AccountCapsPermille: read them by AccountCap.
 	AccountCaps map[string]int `json:"accountCaps,omitempty"`
+	// AccountCapsPermille is, by account as AccountCaps, a cap with a
+	// decimal (99.9) in tenths of a percent (999), only where it has one
+	// (dzxx on Discord). An older magpie leaves it out and reads the whole
+	// percent beside it (account_caps.go).
+	AccountCapsPermille map[string]int `json:"accountCapsPermille,omitempty"`
 	// AccountWindowCaps is, for a subscription, the share of each usage
 	// window an account is used to at most where the user set one for that
 	// window apart (willz on Discord), by the account's name in lower case
 	// and then the window's WindowCapID: 1–99, or 100 for none on it. A
-	// window not in it takes the account's AccountCaps.
+	// window not in it takes the account's AccountCaps. A share with a
+	// decimal is kept as AccountCaps keeps one.
 	AccountWindowCaps map[string]map[string]int `json:"accountWindowCaps,omitempty"`
+	// AccountWindowCapsPermille is AccountCapsPermille of the windows' own
+	// shares, by account and window as AccountWindowCaps.
+	AccountWindowCapsPermille map[string]map[string]int `json:"accountWindowCapsPermille,omitempty"`
 	// AccountWindowAmounts is, for a subscription, the fixed amount of a
 	// window's own unit (credits, requests, tokens) an account is used to
 	// at most where the user set one in place of a share (9won_25273 on
@@ -734,6 +754,9 @@ type Provider struct {
 	// zeroRate marks a PriceRate of 0 that is a rate, a free group's, not
 	// the price as listed; set by atKeyRate alone
 	zeroRate bool
+	// keyPeak is the peak hours read with the key's rate (#7286), set by
+	// atKeyRate alone when it prices at that rate
+	keyPeak *keyRatePeak
 
 	// BalanceURL, when set, is where the vendor tells what is left on a
 	// key, asked with the key the way a chat request carries it; BalancePath
@@ -951,6 +974,11 @@ type file struct {
 	// when asked that magpie had put on the list itself were taken off,
 	// once (dropQuietSearches); one the user adds after stays.
 	QuietSearchesDropped bool `json:"quietSearchesDropped,omitempty"`
+	// NativeFetchCarried: Settings' search fetch (settings.SearchFetch)
+	// was carried onto DeepSeek's NativeFetch, or had nothing to carry
+	// (CarryNativeFetch). Every write sets it, so a NativeFetch the user
+	// sets, or a provider added, after this magpie is never carried over.
+	NativeFetchCarried bool `json:"nativeFetchCarried,omitempty"`
 	// NoAutoGroups: the user turned off the groups magpie finds on its
 	// own (SetAutoGroups); the groups they made or changed stay.
 	NoAutoGroups bool `json:"noAutoGroups,omitempty"`
@@ -1123,6 +1151,8 @@ func store(f file) error {
 		f.Groups[i] = f.Groups[i].stored()
 	}
 	f.SearchesSet = f.SearchesSet || len(f.Searches) > 0
+	// whatever this magpie writes is from after the carry (CarryNativeFetch)
+	f.NativeFetchCarried = true
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
@@ -1212,6 +1242,7 @@ func (p Provider) clone() Provider {
 	p.PassHeaders = slices.Clone(p.PassHeaders)
 	p.AccountProxies = maps.Clone(p.AccountProxies)
 	p.AccountCaps = maps.Clone(p.AccountCaps)
+	p.AccountCapsPermille = maps.Clone(p.AccountCapsPermille)
 	p.AccountNames = maps.Clone(p.AccountNames)
 	p.KeySpendCaps = maps.Clone(p.KeySpendCaps)
 	p.Budgets = slices.Clone(p.Budgets)
@@ -1224,11 +1255,10 @@ func (p Provider) clone() Provider {
 	p.QuotaGroups = cloneQuotaGroups(p.QuotaGroups)
 	p.AgentAccounts = maps.Clone(p.AgentAccounts)
 	if p.AccountWindowCaps != nil {
-		m := make(map[string]map[string]int, len(p.AccountWindowCaps))
-		for k, v := range p.AccountWindowCaps {
-			m[k] = maps.Clone(v)
-		}
-		p.AccountWindowCaps = m
+		p.AccountWindowCaps = cloneNested(p.AccountWindowCaps)
+	}
+	if p.AccountWindowCapsPermille != nil {
+		p.AccountWindowCapsPermille = cloneNested(p.AccountWindowCapsPermille)
 	}
 	if p.AccountWindowAmounts != nil {
 		m := make(map[string]map[string]float64, len(p.AccountWindowAmounts))
@@ -1413,6 +1443,7 @@ func accountSettings(a, pk Provider) Provider {
 	a.Unredacted = pk.Unredacted
 	a.Proxy, a.AccountProxies, a.AccountModels, a.AccountModelsAll, a.AccountModelsSeen = pk.Proxy, pk.AccountProxies, pk.AccountModels, pk.AccountModelsAll, pk.AccountModelsSeen
 	a.AccountCaps, a.AccountWindowCaps, a.AccountWindowAmounts = pk.AccountCaps, pk.AccountWindowCaps, pk.AccountWindowAmounts
+	a.AccountCapsPermille, a.AccountWindowCapsPermille = pk.AccountCapsPermille, pk.AccountWindowCapsPermille
 	a.CapStop, a.CapCareful = pk.CapStop, pk.CapCareful
 	a.UseFirst = pk.UseFirst
 	a.NoStandIn = pk.NoStandIn
@@ -1515,17 +1546,37 @@ func lookIn(all []Provider, id string) *Provider {
 	if i := slices.IndexFunc(all, func(p Provider) bool { return p.ID == q }); i >= 0 {
 		return &all[i]
 	}
-	for _, p := range all {
-		if strings.ToLower(p.Name) == q {
+	// by index, and copied only when found: ranged by value and returned
+	// by address, every provider looked at was copied to the heap, some
+	// 8 MB of what 16 GUI polls allocated in a sandbox
+	for i := range all {
+		if lowerIs(all[i].Name, q) {
+			p := all[i]
 			return &p
 		}
 	}
-	for _, p := range all {
-		if slices.Contains(p.Was, q) {
+	for i := range all {
+		if slices.Contains(all[i].Was, q) {
+			p := all[i]
 			return &p
 		}
 	}
 	return nil
+}
+
+// lowerIs is strings.ToLower(s) == lower without making the lowered
+// string, which lookIn made for every provider it looked at by name. Each
+// of s's runes lowered as ToLower lowers it (an invalid byte read as
+// U+FFFD, as ToLower writes it) is the next rune of lower.
+func lowerIs(s, lower string) bool {
+	for _, r := range s {
+		got, n := utf8.DecodeRuneInString(lower)
+		if n == 0 || got == utf8.RuneError && n == 1 || got != unicode.ToLower(r) {
+			return false
+		}
+		lower = lower[n:]
+	}
+	return lower == ""
 }
 
 // readElsewhere says, for a provider not found, that this magpie reads its
@@ -2055,6 +2106,7 @@ func AddCopy(p Provider, from string) (string, error) {
 		p.HiddenAPIModels = slices.Clone(src.HiddenAPIModels)
 	}
 	p.Searches = p.Searches || src.Searches
+	p.NativeFetch = p.NativeFetch || src.NativeFetch
 	p.Unredacted = p.Unredacted || src.Unredacted
 	p.NoStandIn = p.NoStandIn || src.NoStandIn
 	p.CountFree = p.CountFree || src.CountFree
@@ -2425,6 +2477,8 @@ func normalize(p Provider) Provider {
 	p.AccountModelsSeen = normalModelsSeen(p.AccountModelsSeen, p.AccountModels)
 	p.AccountCaps = normalAccountCaps(p.AccountCaps)
 	p.AccountWindowCaps = normalWindowCaps(p.AccountWindowCaps)
+	p.AccountCapsPermille = normalCapsPermille(p.AccountCapsPermille, p.AccountCaps)
+	p.AccountWindowCapsPermille = normalWindowCapsPermille(p.AccountWindowCapsPermille, p.AccountWindowCaps)
 	p.AccountWindowAmounts = normalWindowAmounts(p.AccountWindowAmounts)
 	p.AccountNames = normalAccountNames(p.AccountNames)
 	p.KeySpendCaps = normalKeySpendCaps(p.KeySpendCaps)
