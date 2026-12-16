@@ -153,6 +153,17 @@ Chromium and WebKit. It covers hooks, service, both and pure pages, with
 and without reads, in the sidebar and replacing a built-in page. All APIs
 are fixtures; no plugin host or local service runs.
 
+`plugin-page-busy.test.cjs` checks the header pill for a plugin page at work
+that the reader left (chen on Discord: a chat left mid-answer). The page
+says it is busy with the bare `busy` message page-chat sends, or through the
+bridge's `magpie.busy`. The pill shows only on other pages, names the page in
+the window's language, sits whole in the header, and takes the reader back
+on a click. A page at work keeps its frame past the 10 idle minutes, and is
+let go once done. German runs with reduced motion: the pill still fades and
+its spinner stands still. All five languages, at 1100px and 420px in the
+desktop window and 390px in a phone's browser, on Chromium and WebKit, with a
+fake clock and API. `MAGPIE_ASSETS` selects older assets to see it fail.
+
 `routing-shared-groups.test.cjs` renders actual Handler trace fixtures for
 #7221's four groups, whose Review group shares all its models with earlier
 siblings, and a nested rule through Outer → Review → Inner. It checks all
@@ -425,7 +436,8 @@ Japanese and German, at 900px and 440px. Run with
 `node --test internal/gui/tests/local-address.test.cjs`.
 
 `purpose-filter.test.cjs` checks Usage and Routing purpose filters (#742) in
-English and Chinese on Chromium and WebKit. It covers title aliases, literal
+English and Chinese on Chromium and WebKit. It covers title aliases, Codex's
+commit and PR text and thread summary named (CyberCaius on Discord), literal
 unknown names, unmarked records, pagination and totals, combined failure
 filters and CSV export, route navigation, session grouping, historical days
 and the narrow layout. Routing also covers keyboard dismissal and clearing
@@ -451,7 +463,7 @@ completed requests kept in the selected list. Run with
 
 Request-kind aliases and English labels live in `internal/usage/purpose.go`.
 After changing them, run `go generate ./internal/usage` to update
-`assets/purposes.js`; `TestPurposeAssetMatchesUsage` rejects a stale asset.
+`assets/plugins/routing/purposes.js`; `TestPurposeAssetMatchesUsage` rejects a stale asset.
 
 `routing-sealed-task.test.cjs` checks that routing explains why an encrypted
 subagent task excludes non-ChatGPT providers and why the parent account goes
