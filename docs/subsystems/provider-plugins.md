@@ -39,6 +39,8 @@ For a moved subscription, its built-in upstream implementation does not run. Plu
 
 A plugin names its vendor's site for the provider card in `config.provider[id].website` (#9057). The host passes on only an absolute https URL (`websiteOf` in [`host.js`](../../internal/plugin/host.js)), as `plugin.Provider.Website`; anything else, a javascript:, file: or plain http one included, leaves the card without a link, since the card hands it to `/api/open` (`TestPluginProviderWebsite`). A moved or retired built-in keeps its own card's site (`movedCards`). `magpie provider set <id> website=` still doesn't keep a site for a plugin provider.
 
+A plugin names the page its provider's API keys are made on as `auth.keysUrl`, else `config.provider[id].keysUrl` (magpie's own field). The host passes on only an absolute http or https URL with a host and no user name or password (`keysUrlOf` in [`host.js`](../../internal/plugin/host.js)): `https://vendor.com@elsewhere.net` reads as the vendor's page and is elsewhere's. It reaches `plugin.Provider.KeysURL`, the Add sheet's plugin (`pluginSubJSON.KeysURL`) and the provider's row (`provider.Provider.KeysURL`), and the Add sheet's key field links it as "Get a key ↗" (`renderPluginAsk`). No keys page opens on a plugin's or a preset's word: every "Get a key" (presets', custom providers', plugins', a search API's `keysURL` and Command Code's pasted-key page) goes through `openKeysPage` in app.js (`keyLink` draws the button), magpie's own dialog in `keyspage.js`, imported on the first click, naming the host the address itself parses to (an IDN as its punycode), the whole address, and a line that the page isn't magpie's, so what it says is the user's to check; only its Open posts `/api/open`, and Cancel opens nothing (`TestPluginOwnIconAndKeyHint`, `TestPluginKeysURL`, `plugin-keys-url.test.cjs`). `/api/open` itself still opens any http(s) URL it is posted: the dialog is the page's, not the server's.
+
 A plugin declares that its vendor may ban an account used through magpie in its package.json, as `magpie.providers.<id>.risk` (#9171, TeleAgent and Floatboat): `true`, or a short note. [`plugin.ProviderRisk`](../../internal/plugin/risk.go) reads it (cached until the file changes). A note is one line of plain text, cut to `RiskNoteMax` (300) characters; one with control or format characters (a bidi override) keeps the risk with magpie's words, and anything else (false, "", a number, an unreadable package.json) declares nothing. The GUI's `/api/providers` plugins carry it as `risk` and `riskNote` (`pluginSubJSON`), so the provider gets the same "Ban risk" mark and first-sign-in risk step as a built-in (`riskNoteOf` in [`riskmark.js`](../../internal/gui/assets/riskmark.js), drawn as text). `true` says `PLUGIN_RISK`, translated; the CLI's `askRisk` says the note or `provider.PluginRiskNote`. A plugin can only add a warning: a subscription magpie warns about itself (its notes, agy-cli, agy-tui, SUBS' risk) keeps magpie's words, and a moved built-in's risk is the built-in's or the plugin's (`TestProviderRiskFromPackage`, `TestPluginDeclaredRiskAskedFirst`, `TestPluginSubsCarryDeclaredRisk`, `plugin-risk.test.cjs`).
 
 Before the GUI or CLI offers to take a pasted callback address for a plugin's browser sign-in, `PluginPastesCallback` looks for the loopback ports the sign-in page sends the browser back to (`loopbackPorts` in [`pluginsignin_paste.go`](../../internal/provider/pluginsignin_paste.go)). It reads the page's query, and the query of a hash-routed page's fragment (`#/login?redirect_uri=…`, LobsterAI, #7385, `TestLoopbackPorts`). Command Code stays on its pasted key, since its page posts the key itself.
@@ -774,6 +776,19 @@ that can't be asked counts the CLI as there, and its authorize says what
 is missing, as before. Where the CLI goes and how it is kept current is
 the plugin's. Tests: `TestPluginInstallsItsCLI`,
 `TestPluginSignInInstallsItsCLI`.
+
+`install` is also given `progress(done, total)`, the bytes downloaded so
+far and the download's size (0 when unknown). OpenCode is over 100 MB,
+and "Installing OpenCode…" over a spinner alone read as stuck (tmr11235
+on X). The host (`cliProgressTo`) sends it as a `cliProgress` event at
+most four times a second, its newest count always and before the
+install's answer, and drops a count that isn't a number. Go hands it to
+`plugin.InstallCLIProgress`'s listener for that provider; the sign-in
+keeps it in `installDone` and `installTotal` while it is `installing`
+(`provider.WithInstallProgress`), the window shows it as "50 MB of 113
+MB downloaded" under the spinner, and `magpie plugin login` prints it
+each tenth. Tests: `TestPluginLoginInstallsItsCLIFirst`,
+`tests/plugin-cli-progress.test.cjs`.
 
 ### Host crash isolation and stderr diagnostics
 
