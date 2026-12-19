@@ -12,6 +12,20 @@ head are among what changed, and a hover's own transition is still there
 after. Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it
 fail, `BROWSER` narrows a run.
 
+`theme-fade.test.cjs` checks that a change of theme fades the old look
+into the new as one picture (chen on Discord: a hard flip). A theme picked
+on Settings starts one view transition whose old and new pictures fade
+over 300ms on cubic-bezier(.23, 1, .32, 1), with every element's own
+transitions held off (`html.theming`) the whole time, Reduce motion
+included. The system's appearance changing under "System" fades too, and
+the old look is never drawn again after the new one (Chromium can draw the
+system's change before it tells the page; that change shows at once). The
+Linux app starts no view transition and has the theme in the click's own
+task; the Mac panel's tint is asked to fade over the same 300ms, and
+Windows' title bar takes the new theme within a second. At 1000px and
+420px, in Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to
+see it fail, `BROWSER` narrows a run.
+
 # Dropdown browser regression
 
 `library-bring-in-pinned.test.cjs` checks that Bring in stays at the foot
@@ -46,6 +60,19 @@ up the row shows its tools, and a working server isn't asked again. In
 English and Chinese at 980px and 420px on Chromium and WebKit, with
 Playwright's clock; `MAGPIE_ASSETS` selects older assets to see it fail,
 `BROWSER`, `LANGS` and `WIDTHS` narrow a run.
+
+`group-head-sticky.test.cjs` checks that an open routing group's heading
+stays in the window and folds the group from there (chen on Discord).
+Scrolled down a long editor, the heading is held at the window's top,
+under the held toolbar in a narrow window, with nothing over it and no
+row showing above it, and Save stays at the foot; at the group's end the
+heading goes up with it. Clicked where it is held it folds the group and
+the row comes to where the heading was, with and without motion; with a
+change it stays open and says to Save or Cancel. In place the heading is
+laid out as before, and the editor's ring has the list's corners in the
+middle of the list too. Desktop and web at 1100px and 420px, in all five
+languages, on Chromium and WebKit; `MAGPIE_ASSETS` selects older assets
+to see it fail, `BROWSER`, `LANGS` and `WIDTHS` narrow a run.
 
 `group-switch-stays.test.cjs` checks that a routing group's switch leaves
 the page where it was (Jiabubu on Discord: the group went to the ones off
@@ -1454,6 +1481,15 @@ where they were; the tab remembered across a reload, Codex's shown when the
 remembered WorkBuddy one is gone; the WorkBuddy tab only with an account
 signed in; in English and Chinese.
 
+`settings-draw-once.test.cjs` reloads on every Settings tab, in the app and
+in magpie web, with the settings read taking 400ms and each module 120ms,
+and reads every frame (chen on Discord: General's labels showed a few
+tenths of a second before their switches and pickers): no row shows its
+label with nothing beside it, no row comes in after the tab first showed,
+and the modules that draw General are asked for beside the settings read,
+not after it. English and Chinese, Chromium and WebKit; `MAGPIE_ASSETS`
+selects older assets to see it fail.
+
 `settings-off-on-order.test.cjs` opens every Settings tab, in the app and
 in magpie web, and reads every segmented control on it (LeiCheng42 on X:
 On always on the right): one with Off, Paused or Hide has it first (after
@@ -1745,6 +1781,18 @@ it over their figures and no longer in the foot; an empty Overview says it
 once. In all five languages at 1180px and 420px on Chromium and WebKit;
 `MAGPIE_ASSETS` selects older assets to see it fail, `LANGS` and `WIDTHS`
 narrow a run, and `ARTIFACT_DIR` keeps a screenshot of each tab.
+
+`usage-recap.test.cjs` checks the year in review (0x0717_ on X asked for
+a 2026 recap): Usage › Overview's "{year} in review" opens a sheet of the
+year's calls, tokens, cost and days used with the busiest day, where its
+calls begin and end, and the models, agents and providers with the most
+tokens, lined up as the Overview's lists and under their names when
+narrow. The year before is a switch away and, with no priced call, shows
+no cost tile; Escape and Close close it; a year with no call says so; the
+page asks nothing of another address. In all six languages at 1180px and
+420px on Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see
+it fail, `BROWSER`, `LANGS` and `WIDTHS` narrow a run, and `ARTIFACT_DIR`
+keeps a screenshot of each.
 
 `usage-cards-steady.test.cjs` opens Usage › Overview with eight allowance
 cards, most still being read (`X-Magpie-Reading`), wheels down and back up

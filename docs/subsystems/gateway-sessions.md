@@ -28,6 +28,8 @@ asked for two minutes or the app's page has gone away (`letGoStats`,
 kept for the life of the process, and the start's warm-up builds it, so an
 idle app held it too: ~90 MB of a 140 MB idle heap over 250k calls in 17k
 gateway sessions (`TestForgetGatewaySessionsLetsGo`, `TestIdleStatsLetGo`).
+The warm-up builds it only while the Sessions or Usage built-in is on, the
+pages that show it (`warmSteps`, `pageShown`, `TestWarmUpOnlyForPagesShown`).
 
 WorkBuddy and CodeBuddy Code name their conversation in `X-Conversation-ID`.
 The gateway reads it as a native session header, after the existing native
@@ -347,7 +349,11 @@ their shared days and the agents' session-file rows too, and a later clear
 of the same model or of everything takes an earlier one's place. Usage ›
 Sessions is not cleared. Verification: `TestClearedUsageLeavesThePages`,
 `TestClearUsageKeepsOneMarkAModel`, `TestUsageClearRoute`,
-`usage-clear.test.cjs`.
+`usage-clear.test.cjs`. `Filter.keepsRow` (`clearSet.hides`) also leaves
+out this computer's row of a call a synced computer passed on here, which
+that computer's shared day counts; the Overview (`clears`) does not, and
+`clearedKey` carries those computers' names and first kept calls (see
+[usage sharing](sync-backup.md), `TestUsagePassedOnCountedOnce`).
 
 A router model's calls are counted in the Models list by the model the
 router picked (shisheng00 on X: Fireworks Nexus's `auto` was one row
