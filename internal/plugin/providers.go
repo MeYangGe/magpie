@@ -139,6 +139,8 @@ type Model struct {
 	// offered them, and a request asking for one reaches the plugin's
 	// fetch with its service_tier (#2514)
 	ServiceTiers []string `json:"serviceTiers,omitempty"`
+	// AgentsV1 asks Codex to hand subagents plain text tasks on this model.
+	AgentsV1 bool `json:"agentsV1,omitempty"`
 	// Decides is set by the plugin on a model that answers System One's
 	// questions rather than a conversation (m.decides: a decision model
 	// not named jev-…, Clef or a vendor's own). It counts only where the
@@ -2080,6 +2082,9 @@ func Restore(ctx context.Context, provider, key string, auth map[string]any) err
 // Usage is how much of its allowance one account has used, as the
 // plugin's auth.usage tells it (host.js has the shape).
 type Usage struct {
+	// Kind is how quota outputs report this account: "subscription",
+	// "plan" or "balance"; "" defaults to "subscription" (#10794).
+	Kind    string        `json:"kind,omitempty"`
 	Plan    string        `json:"plan"`
 	Until   string        `json:"until"` // RFC 3339, "" when not told
 	Renew   string        `json:"renew"`

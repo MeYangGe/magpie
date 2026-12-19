@@ -2829,6 +2829,7 @@ async function info(id, key, strict, limit, quiet, signal, refresh, local) {
         ...(m.modalities?.output ? { output: modalities(m.modalities.output) } : {}),
       },
       variants: m.variants ?? was?.variants ?? {},
+      ...(m.multiAgentVersion === "v1" ? { multiAgentVersion: "v1" } : {}),
       // what the config itself says of the model's sampling, as Factory's
       // config models say temperature of their OpenAI route (plugins#154)
       ...(m.temperature !== undefined ? { temperature: m.temperature } : {}),
@@ -3535,6 +3536,7 @@ function rowOf(id, a, keys, stored, p, own) {
         released: m.release_date ?? "",
         cost: m.cost,
         variants: Object.keys(m.variants ?? {}),
+        agentsV1: m.multiAgentVersion === "v1",
         free: m.free === true,
         // what a request costs of the plan's credits, as a multiple,
         // and before a discount running now (Qoder's price_factor)
@@ -3676,7 +3678,12 @@ let nextSession = 1
 // again is the account a sign-in is started for from its row ("Sign in
 // again", `magpie plugin login --account`): the sign-in still goes to a new
 // account (account "new"), and settle keeps it there only when it is that
-// account.
+// account. Its plugin is handed a copy of that account's saved sign-in
+// (magpie's own field, which OpenCode doesn't give: authorize(inputs,
+// { signal, account })), so a method may change one thing of it and keep
+// the rest: Loomy's web session for its check-in, which went stale on its
+// own while the gateway session it chats with still worked, had no way in
+// but a whole new sign-in by SMS (plugins#2764).
 async function authorize({ provider, method, inputs, account, again, proxy }, signal) {
   const m = authOf(provider).methods[method]
   if (!m) throw new Error(`no sign-in method ${method} for ${provider}`)
@@ -3687,7 +3694,7 @@ async function authorize({ provider, method, inputs, account, again, proxy }, si
   // auth login) calls, and a plugin told so asks its questions on the
   // terminal, magpie's stdin here (opencode-antigravity-auth waited on its
   // "Project ID" prompt, the sign-in never starting)
-  const a = await signingIn(signal, proxy ?? "", provider, key, () => m.authorize(m.prompts?.length ? inputs ?? {} : undefined, { signal }))
+  const a = await signingIn(signal, proxy ?? "", provider, key, () => m.authorize(m.prompts?.length ? inputs ?? {} : undefined, signInCtx(provider, again, signal)))
   if (signal?.aborted) throw abortedSignIn()
   // a plugin that can't start the sign-in may say why as an api method's
   // authorize does ({ type: "failed", error }) rather than throw; with no
@@ -3702,6 +3709,15 @@ async function authorize({ provider, method, inputs, account, again, proxy }, si
   // Grok Build's `grok login` opens it on macOS and Windows, and magpie's
   // opening it too showed it twice (andyfmyth on X)
   return { ok: true, session, url: a.url ?? "", instructions: a.instructions ?? "", method: a.method, opened: a.opened === true }
+}
+
+// signInCtx is what a plugin's authorize is handed beside its inputs: the
+// signal, and for a sign-in again (again) a copy of that account's saved
+// sign-in, never another account's or another provider's.
+function signInCtx(provider, again, signal) {
+  const was = againOf(provider, again)
+  const account = was ? authCopy(was) : undefined
+  return { signal, ...(account ? { account } : {}) }
 }
 
 // failed is a sign-in's failure, with why, where the plugin tells it
@@ -3901,7 +3917,7 @@ async function apiKey({ provider, method, inputs, key, account, again, proxy }, 
     await setAuth(at, { type: "api", key, ...md })
     return { ok: true, provider, account: await settle(provider, at, to) }
   }
-  const r = await signingIn(signal, proxy ?? "", provider, at, () => m.authorize(inputs ?? {}, { signal }))
+  const r = await signingIn(signal, proxy ?? "", provider, at, () => m.authorize(inputs ?? {}, signInCtx(provider, again, signal)))
   if (signal?.aborted) throw abortedSignIn()
   if (!r || r.type !== "success") return failed(r)
   // nothing to keep: no key typed, and the plugin's authorize gave none
@@ -4414,6 +4430,7 @@ async function usageOf(provider, account, signal, printOnly = false, asked = fal
   const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : [])
   return {
     ...(u.notRead === true ? { notRead: true } : {}),
+    ...(u.kind === "subscription" || u.kind === "plan" || u.kind === "balance" ? { kind: u.kind } : {}),
     plan: text(u.plan),
     until: when(u.until),
     renew: u.renew === "auto" || u.renew === "off" ? u.renew : "",
