@@ -507,11 +507,25 @@ func SavedURL() string { return "http://" + settings.SavedAddr() }
 // listening on every interface is reached here on loopback.
 func URL() string {
 	a := Addr()
-	if h, p, err := net.SplitHostPort(a); err == nil && (h == "" || net.ParseIP(h) != nil && net.ParseIP(h).IsUnspecified()) {
-		a = net.JoinHostPort("127.0.0.1", p)
+	// the last address's URL, kept: every agent's wiring asks for it,
+	// dozens of times a page's list of agents, and each parsed the
+	// address twice and joined the URL again
+	if u := lastURL.Load(); u != nil && u.addr == a {
+		return u.url
 	}
-	return "http://" + a
+	b := a
+	if h, p, err := net.SplitHostPort(a); err == nil && (h == "" || net.ParseIP(h) != nil && net.ParseIP(h).IsUnspecified()) {
+		b = net.JoinHostPort("127.0.0.1", p)
+	}
+	u := &addrURL{addr: a, url: "http://" + b}
+	lastURL.Store(u)
+	return u.url
 }
+
+// addrURL is a listen address and URL's answer for it.
+type addrURL struct{ addr, url string }
+
+var lastURL atomic.Pointer[addrURL]
 
 // Window says this process shows the routing of the gateway it serves:
 // the app's window (a tray's too, when opened) or magpie web's page, and
@@ -3162,11 +3176,18 @@ func (s *Server) countOn(w http.ResponseWriter, r *http.Request, p provider.Prov
 					continue
 				}
 			}
+			if res.StatusCode == http.StatusUnauthorized && azureSuspended(c, res.StatusCode) {
+				s.restSuspendedSide(c, res.StatusCode, string(b))
+				if i+1 < len(counts) {
+					continue
+				}
+			}
 			keepRetryOut(w.Header(), res.Header, b)
 			passReplyHeaders(w.Header(), c.p, res)
 			writeError(w, provider.Anthropic, res.StatusCode, explained(c.p, model, res, b))
 			return
 		}
+		servedSideKey(c)
 		defer res.Body.Close()
 		passReplyHeaders(w.Header(), c.p, res)
 		w.Header().Set("Content-Type", "application/json")
@@ -6348,9 +6369,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				TTFT: try.TTFT, FirstText: try.FirstText, FirstReasoning: try.FirstReasoning, ReasoningHidden: try.ReasoningHidden, Flow: try.Flow, Session: sessionOf(r.Header), NativeSession: nativeSessionOf(r.Header), Kind: call.Kind,
 				RequestID: call.Usage.RequestID, Endpoint: endpointOf(r, from, call.To, c.p, c.model), Archive: call.archiveName(), HandedOn: true}
 			failedWith(&rec, call.Status, call.Error, call.Usage.ErrType)
-			failed := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errBody()), maskIn: call.maskIn}
+			failed := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errRaw()), maskIn: call.maskIn}
 			if call.wholeIn != nil {
-				failed.wholeIn, failed.wholeOut = call.wholeIn, hw.errBody()
+				failed.wholeIn, failed.wholeOut = call.wholeIn, hw.errRaw()
 			}
 			withBodies(&rec, failed)
 			appendAdvised(r, rec, call.Usage)
@@ -6825,9 +6846,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				failedWith(&rec, call.Status, call.Error, call.Usage.ErrType)
 				// what this account answered is its refusal, the reply
 				// captured so far being no one's yet
-				refusal := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errBody()), maskIn: call.maskIn}
+				refusal := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errRaw()), maskIn: call.maskIn}
 				if call.wholeIn != nil {
-					refusal.wholeIn, refusal.wholeOut = call.wholeIn, hw.errBody()
+					refusal.wholeIn, refusal.wholeOut = call.wholeIn, hw.errRaw()
 				}
 				withBodies(&rec, refusal)
 				appendAdvised(r, rec, call.Usage)
@@ -6870,9 +6891,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				failedWith(&rec, call.Status, call.Error, call.Usage.ErrType)
 				// what this account answered is its refusal, the reply
 				// captured so far being no one's yet
-				refusal := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errBody()), maskIn: call.maskIn}
+				refusal := &Call{RequestBody: call.RequestBody, RequestTruncated: call.RequestTruncated, ResponseBody: string(hw.errRaw()), maskIn: call.maskIn}
 				if call.wholeIn != nil {
-					refusal.wholeIn, refusal.wholeOut = call.wholeIn, hw.errBody()
+					refusal.wholeIn, refusal.wholeOut = call.wholeIn, hw.errRaw()
 				}
 				withBodies(&rec, refusal)
 				appendAdvised(r, rec, call.Usage)
@@ -8199,7 +8220,7 @@ func (s *Server) attempt(w http.ResponseWriter, r *http.Request, from provider.P
 		// the Chat API usable puts first, where the picture came at the
 		// model's default size (#3820); any other goes to the first API
 		// usable gives
-		if topGet(body, "generationConfig").Get("imageConfig").IsObject() {
+		if topGet(body, "generationConfig").Get("imageConfig").IsObject() || bodyTier(from, body) != "" {
 			ownAPI = true
 		}
 	}
@@ -8421,7 +8442,7 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 	// (#4145), not one asked before it
 	defer func() {
 		if err == nil {
-			heardReply(ctx, p, res)
+			heardReplyFor(ctx, p, model, in, res)
 			noteWireModel(ctx, p, res)
 			notePluginShape(p, res)
 			s.network.heardNet() // the network is up (offline.go)
@@ -8582,6 +8603,11 @@ func (s *Server) forward(ctx context.Context, p provider.Provider, to provider.P
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		res.Body.Close()
 		res.Body = io.NopCloser(bytes.NewReader(b))
+		// what the vendor said, not the request a bridge echoes in its
+		// 500 (provider.Unechoed): the session's words are no refusal of
+		// its shape, and ~590KB of them read by each reader below took
+		// seconds under -race (#10873)
+		b = provider.Unechoed(b)
 		if bridged && !systemTextOnly.Match(b) {
 			return res, nil
 		}

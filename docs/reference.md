@@ -177,7 +177,7 @@ line; agents connected to magpie lose it when it quits.
 | Juggler      | `accounts.json` and `credentials.json` in Juggler's config folder: `$JUGGLER_CONFIG_DIR`, else `~/.juggler` (macOS, Windows) or `$XDG_CONFIG_HOME/juggler`, `~/.config/juggler` (Linux) | provider (an `openai-compatible` account `custom-magpie` at the gateway's `/v1`, its key `custom_magpie_api_key` the one that names Juggler; the user's other accounts and keys kept byte for byte, and one of their own at `custom-magpie` put back on Disconnect; Juggler lists magpie's models from the gateway's `/v1/models`; a running Juggler lists its accounts as it starts, so the row says to restart it and offers a Restart on macOS) |
 | NextAI Translator | `config.json` in its config folder `xyz.yetone.apps.openai-translator` (`~/Library/Application Support` on macOS, `%APPDATA%` on Windows, `$XDG_CONFIG_HOME` or `~/.config` on Linux) | model (`apiModel`; with it `provider` `OpenAI`, `apiURL` the gateway, `apiURLPath` `/v1/chat/completions` and `apiKeys` the key that names NextAI Translator; what the user had in those five is put back on Disconnect, every other setting kept byte for byte; NextAI lists magpie's models from the gateway's `/v1/models`; a running NextAI reads its settings as it starts, so the row says to restart it and offers a Restart on macOS) |
 | DeepTutor | `data/user/settings/model_catalog.json` in Open DeepTutor's runtime home `Open DeepTutor/workspace` (`~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows, `$XDG_CONFIG_HOME` or `~/.config` on Linux) | model (a profile `llm-profile-magpie` in `services.llm.profiles`, binding `custom`, `base_url` the gateway's `/v1`, `api_key` the key that names DeepTutor, `api_format` `openai_chat`, made the active one through `services.llm.active_profile_id` and `active_model_id`; Disconnect takes it out and puts back the active ids the user had; the user's own profiles, embedding and search are kept as written; written under DeepTutor's own lock; a running DeepTutor keeps the chat settings it resolved, so the row says to restart it and offers a Restart on macOS; knowledge bases also need an embedding model, which stays DeepTutor's own setting); MCP servers from the Library in `data/user/settings/mcp.json` beside it, under `servers` |
-| PI-Desktop   | `pi.sqlite` (SQLite, its `providers` table; the key in `secrets/`, AES-256-GCM under `secrets/.machine-key`) in `$PI_DESKTOP_DATA_DIR`, else the data root of `PI-Desktop/storage-location.json` in the app data folder (`~/Library/Application Support`, `%APPDATA%`, `$XDG_CONFIG_HOME` or `~/.config`), else `~/.pi-desktop` | provider (a `magpie` row on Chat Completions at the gateway's `/v1` with PI-Desktop's own key, magpie's models in its `config_json`; the user's name, on/off and other settings of the row kept; a running PI-Desktop lists it once restarted) |
+| PI-Desktop   | `pi.sqlite` (SQLite, its `providers` table; the key in `secrets/`, AES-256-GCM under `secrets/.machine-key`) in `$PI_DESKTOP_DATA_DIR`, else the data root of `PI-Desktop/storage-location.json` in the app data folder (`~/Library/Application Support`, `%APPDATA%`, `$XDG_CONFIG_HOME` or `~/.config`), else `~/.pi-desktop` | provider (a `magpie` row on Chat Completions at the gateway's `/v1` with PI-Desktop's own key, magpie's models merged into its `config_json`; the user's name, on/off, default model, per-model settings and other settings of the row kept; a running PI-Desktop lists it once restarted) |
 | GitHub Copilot | `data.db` (SQLite, its `model_providers` and `provider_models` tables) in `$COPILOT_HOME`, else `~/.copilot`, the folder Copilot CLI keeps its settings in (every OS) | provider (a `custom` provider `magpie` on Chat Completions at the gateway's `/v1`, keyless with an `Authorization` header naming GitHub Copilot, and one row per magpie model; the user's name, other settings and headers, their own providers and the models they added are kept; a running GitHub Copilot lists it once restarted) |
 | LiveAgent    | `config.json` (JSONC, K-brain's) in `$LIVEAGENT_HOME`, else `$K_BRAIN_HOME`, else the folder `~/.liveagent/data-dir.json` points to, else `~/.liveagent` (every OS) | provider (`magpie`, `magpie-responses` and `magpie-anthropic` entries in its `providers`, each model on the one of the API it is served on natively: Chat Completions and Responses at the gateway's `/v1` as OpenAI providers whose request format the user can switch in LiveAgent and magpie keeps, Anthropic Messages at its root; magpie's models in its model picker; a model or provider of magpie's deleted in LiveAgent stays out; a default still K-brain's own demo model becomes magpie's first; refused while LiveAgent or its `k-brain` backend runs, as it writes its settings back whenever one changes) |
 | T3 Code      | `~/.t3/userdata/settings.json` (`$T3CODE_HOME/userdata`) | provider (a `magpie` provider instance on Claude Code, magpie's models as its custom models; a `magpie-codex` instance on Codex, whose `launchArgs` are Codex's own `-c` overrides to magpie and a `magpie-codex-models.json` catalog beside the settings. The harness is picked in T3's model picker) |
@@ -390,8 +390,15 @@ pbpaste | magpie provider key deepseek -   # read it from stdin, out of the shel
 magpie provider rm deepseek
 magpie provider budget deepseek day 5    # past $5 a day (week, month; ¥140 in yuan; off) routing passes it over
 magpie models                           # the catalog agents see
+magpie models infinitary                # what one agent is shown, and the address magpie writes it
 magpie claude deepseek/deepseek-chat    # use it
 ```
+
+`magpie models <agent>` ends on the address that agent is given, without
+a key: `/agent/<id>/v1` for an agent an address names (Infinitary,
+OpenBot, Craft Agents, Obsidian, PopAgent, Tinycast), the distro's way to
+the gateway for one in WSL, the gateway's `/v1` otherwise (`Agent.V1`,
+#10853).
 
 A word that starts with `-` and is no flag of magpie's is refused with the
 command's usage, and nothing is written; a flag typed where a name, a key
@@ -759,6 +766,7 @@ magpie gateway-key limit <id> week --tokens 2m --cost 5   # its own limit
 magpie gateway-key limit <id> list     # each limit, used, left and reset
 magpie gateway-key limit <id> 10d --tokens 5m   # every 10 days, from now
 magpie gateway-key limit <id> total --cost 300  # $300 in total, until reset
+magpie gateway-key limit <id> month --reset-day 15 --reset-at 09:30 --zone Asia/Shanghai --cost 20   # a month from the 15th, 09:30 Shanghai
 magpie gateway-key limit <id> account --account codex/me@example.com --window 5h --tokens 2m   # with that account's 5 hours
 magpie gateway-key limit <id> account --account codex/me@example.com --window Weekly --stop-at 80   # stops once that week is 80% used
 magpie gateway-key limit <id> 5h --tokens 200k  # every 5 hours, from now
@@ -786,7 +794,13 @@ magpie gateway-key library <id> any     # may write the Library's instructions a
 
 Each gateway key can have its own **limit**: a token total, an estimated
 cost in US$, or both, per day, week or month (calendar windows in local
-time: from midnight, from Monday, from the 1st), every N days (#1509;
+time: from midnight, from Monday, from the 1st), a month with a reset of
+its own (**Per month with a custom reset…**, OoopsHh on X: a day from 1 to
+31, a time and an IANA time zone, as a provider key's spend cap has; days
+29 to 31 are the month's last day in a shorter one, and with no zone it
+follows Settings' time zone; CLI `month --reset-day <1-31> [--reset-at
+HH:MM] [--zone <zone>]`, kept as `monthly` beside `"period": "month"`; a
+month limit without one renews on the 1st as before), every N days (#1509;
 N from 1 to 3650) or every N hours (#2102; N from 1 to 8760, such as 5 for
 a subscription's 5-hour pace), or **in total** (`total`, @Cyrus_4433 on X):
 a limit that never resets by the clock, counted from when it is set and
@@ -833,7 +847,7 @@ streamed reply is settled when it ends with the usage its vendor reported.
 editor's resets the limit it is open on, the CLI's every limit, or the nth
 with `reset <n>`. An
 N-day or N-hour key starts a new cycle then. A day, week or month key keeps
-its window's end (midnight, Monday, the 1st): only the calls before the
+its window's end (midnight, Monday, the 1st, or its own reset): only the calls before the
 reset stop counting, so it doesn't drift off the calendar. The reset is
 stored with the key (`since` in caller-keys.json, magpie's own: a value a
 client sends is ignored), so it survives a restart; the usage log itself is

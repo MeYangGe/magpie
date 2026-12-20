@@ -23,7 +23,7 @@ magpie.plugin("routing", (ctx) => {
     <div class="row-head"><button class="fold" type="button" id="rtFold" aria-expanded="true" aria-controls="rt"><span class="label" data-t>Routing</span></button><span class="rt-livedot" aria-hidden="true"></span><span class="note" data-t>live, as the gateway decides</span><span class="grow"></span>
       <button class="text rt-togroups" type="button" id="rtToGroups" data-feature="groups"><span data-t>Routing groups</span> ›</button>
       <button class="text rt-toset" type="button" id="rtToSet"><span data-t>Settings</span> ›</button>
-      <button class="text rt-mask" id="rtMask" aria-pressed="false" data-tt="Mask the accounts on every page — email addresses, account names, and the addresses you gave providers — for a screenshot to share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.4 10.4 0 0 1 12 4c6.5 0 10 8 10 8a17.6 17.6 0 0 1-2.2 3.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20"/></svg><span data-t>Hide accounts</span></button></div>
+      <button class="text rt-mask" id="rtMask" aria-pressed="false" data-tt="Mask the accounts on every page — email addresses, account names, and the names and addresses you gave providers — for a screenshot to share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.4 10.4 0 0 1 12 4c6.5 0 10 8 10 8a17.6 17.6 0 0 1-2.2 3.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20"/></svg><span data-t>Hide accounts</span></button></div>
     <section class="rt" id="rt"></section>
     <div class="rt-more" id="rtMore"></div>
 `,
@@ -3452,15 +3452,16 @@ function routingPage(part) {
       bar.append(bi);
       // the lines a row has under its bar: its windows, then what the one
       // picked did for the request (render's together)
-      const wn = el("div", "wins"), pk = el("div", "pick");
-      li.append(el("i", "dot"), b, st, chev, bar, tg, wn, pk);
+      const wn = el("div", "wins"), pk = el("div", "pick"), dot = el("i", "dot");
+      li.append(dot, b, st, chev, bar, tg, wn, pk);
       li.classList.add("nobar");
       li.tabIndex = 0;
       li.setAttribute("role", "button");
-      // its provider's name opens the provider instead (leads)
-      li.onclick = (e) => { if (!e.target.closest?.(".rt-open")) toggleFold(f); };
-      li.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest?.(".rt-open")) { e.preventDefault(); toggleFold(f); } };
-      f = { li, b, st, tg, n, bi, wn, pick: pk, wire: path(), key };
+      // its provider's name opens the provider instead (leads), and its circle
+      // pins the folded parent group (jumpMarks) without toggling the fold
+      li.onclick = (e) => { if (!e.target.closest?.(".rt-open, .dot.pin")) toggleFold(f); };
+      li.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && !e.target.closest?.(".rt-open, .dot.pin")) { e.preventDefault(); toggleFold(f); } };
+      f = { li, dot, b, st, tg, n, bi, wn, pick: pk, wire: path(), key };
       folds.set(key, f);
     }
     f.w = w;
@@ -3500,8 +3501,14 @@ function routingPage(part) {
   // the row did, so selecting its text or a stray click pinned it (chen on
   // Discord). Pinned, the circle shows a pin.
   // planAccount: the account or key a row goes out on, as Group.First
-  // names it ("<provider>/<account id>"), "" for none
+  // names it ("<provider>/<account id>"), "" for none.
+  // foldMember: a folded parent member group ("member:<provider>/<model>" or
+  // with ":<effort>", chen on Discord), mutually exclusive with an account pin
+  // in Group.First.
+  const FIRST_GROUP = "member:";
+  function isGroupPin(v) { return typeof v === "string" && v.toLowerCase().startsWith(FIRST_GROUP); }
   function planAccount(w) { return w.accountId && w.provider ? w.provider + "/" + w.accountId : ""; }
+  function foldMember(w) { return w.provider && w.model ? FIRST_GROUP + openKey(w) : ""; }
   function sameAccount(a, b) { return !!a && !!b && a.toLowerCase() === b.toLowerCase(); }
   // the pin: a filled pushpin leaning as 📌 does, head up and right, in
   // the text's colour (chen on Discord: an outline as small as the
@@ -3515,45 +3522,54 @@ function routingPage(part) {
     p.setAttribute("transform", "translate(6.92 9.08) rotate(45) scale(1.05) translate(-8 -8.4)");
     return s;
   }
-  // pinDot makes a row's circle the pin for it, pinned or not (first);
-  // can: the click is offered (a group of the user's, an account of its
-  // own), else it is only the mark, or the plain circle
-  function pinDot(dot, can, first, onPin) {
+  // pinDot makes a row's or fold's circle the pin for it, pinned or not (first);
+  // can: the click is offered (a group of the user's, an account or folded
+  // member group of its own), else it is only the mark, or the plain circle
+  function pinDot(dot, can, first, onPin, group = false) {
     dot.classList.toggle("pinned", first);
     if (first && !dot.firstChild) dot.append(pinGlyph(14));
     else if (!first && dot.firstChild) dot.replaceChildren();
     dot.classList.toggle("pin", can);
+    const ask = group ? "Pin this group to use it first" : "Pin to use this one first";
+    const back = group ? "Pinned group, used first. Click to unpin" : "Pinned, used first. Click to unpin";
+    const marked = group ? "Pinned group, used first" : "Pinned, used first";
     if (can) {
       dot.tabIndex = 0;
       dot.setAttribute("role", "button");
-      dot.setAttribute("aria-label", t("Pin to use this one first"));
+      dot.setAttribute("aria-label", t(ask));
       dot.setAttribute("aria-pressed", String(first));
-      dot.title = t(first ? "Pinned, used first. Click to unpin" : "Pin to use this one first");
-      dot.onclick = () => onPin();
-      dot.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPin(); } };
+      dot.title = t(first ? back : ask);
+      dot.onclick = (e) => { e.stopPropagation(); onPin(); };
+      dot.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onPin(); } };
     } else {
       for (const a of ["tabindex", "role", "aria-pressed", "title"]) dot.removeAttribute(a);
-      if (first) { dot.setAttribute("role", "img"); dot.setAttribute("aria-label", t("Pinned, used first")); } else dot.removeAttribute("aria-label");
+      if (first) { dot.setAttribute("role", "img"); dot.setAttribute("aria-label", t(marked)); } else dot.removeAttribute("aria-label");
       dot.onclick = dot.onkeydown = null;
     }
   }
   // pinnedNote: the head of a request to a group of the user's says, by
-  // the pin its circle shows, that an account in it is pinned first, so a
-  // folded stage or a long one still tells it (chen on Discord); none
-  // pinned, nothing is said
+  // the pin its circle shows, that an account ("Pinned first") or a folded
+  // parent group ("Pinned group") in it is pinned first, so a folded stage
+  // or a long one still tells it (chen on Discord); none pinned, nothing is said
   function pinnedNote() {
     const gid = headOf?.[0]?.group?.id || "";
-    const pinned = !!gid && !!groups?.groups.find((x) => x.id === gid && !x.auto)?.first;
+    const first = gid ? groups?.groups.find((x) => x.id === gid && !x.auto)?.first || "" : "";
+    const kind = !first ? "" : isGroupPin(first) ? "group" : "account";
     let n = what.querySelector(".rt-pinned");
-    if (pinned === !!n) return;
-    if (!pinned) { n.remove(); return; }
-    n = el("span", "rt-pinned");
-    n.title = t("An account in this group is pinned and used first");
-    n.append(pinGlyph(12), el("span", "", t("Pinned first")));
-    what.append(n);
+    if (!kind) { n?.remove(); return; }
+    if (n && n.dataset.kind === kind) return;
+    if (!n) {
+      n = el("span", "rt-pinned");
+      n.append(pinGlyph(12), el("span"));
+      what.append(n);
+    }
+    n.dataset.kind = kind;
+    n.title = t(kind === "group" ? "A provider group in this group is pinned and used first" : "An account in this group is pinned and used first");
+    n.lastChild.textContent = t(kind === "group" ? "Pinned group" : "Pinned first");
   }
-  // jumpInGroup puts acct first in group gid, or, first there already,
-  // lets the group's order go first again; true once saved
+  // jumpInGroup puts acct (an account or "member:<provider>/<model>[:<effort>]")
+  // first in group gid, or, first there already, lets the group's order go
+  // first again; true once saved
   async function jumpInGroup(gid, acct, who) {
     const g = groups?.groups.find((x) => x.id === gid);
     if (!g || g.auto || !acct) return false;
@@ -3565,19 +3581,29 @@ function routingPage(part) {
     jumpMarks();
     return true;
   }
-  // jumpMarks: each row on the stage of a request to a group of the
-  // user's, through an account or key of its own, can be pinned in it
-  // (row.jump) from its circle, which shows the pin when it is
+  // jumpMarks: each row and each folded parent group on the stage of a
+  // request to a group of the user's can be pinned in it from its circle,
+  // which shows the pin when it is (mutually exclusive via Group.First)
   function jumpMarks() {
     const all = src();
     for (const row of rows.values()) {
       const gid = all?.get?.(row.rid)?.group?.id || "";
       const g = gid && !row.w.fallback ? groups?.groups.find((x) => x.id === gid && !x.auto) : null;
-      const acct = g ? planAccount(row.w) : "", first = !!acct && sameAccount(acct, g.first);
+      const acct = g ? planAccount(row.w) : "", first = !!acct && !isGroupPin(g.first) && sameAccount(acct, g.first);
       row.jump = acct ? { gid, acct } : null;
       if (row.pinWas === (acct ? acct + (first ? "!" : "") : "")) continue;
       row.pinWas = acct ? acct + (first ? "!" : "") : "";
       pinDot(row.dot, !!acct, first, () => jumpRow(row));
+    }
+    for (const f of folds.values()) {
+      const r0 = f.ids?.length ? rows.get(f.ids[0]) : null;
+      const gid = r0 ? all?.get?.(r0.rid)?.group?.id || "" : "";
+      const g = gid && !f.w.fallback ? groups?.groups.find((x) => x.id === gid && !x.auto) : null;
+      const mem = g ? foldMember(f.w) : "", first = !!mem && sameAccount(mem, g.first);
+      f.jump = mem ? { gid, acct: mem } : null;
+      if (f.pinWas === (mem ? mem + (first ? "!" : "") : "")) continue;
+      f.pinWas = mem ? mem + (first ? "!" : "") : "";
+      pinDot(f.dot, !!mem, first, () => jumpFold(f), true);
     }
     pinnedNote();
   }
@@ -3585,6 +3611,11 @@ function routingPage(part) {
     if (!row.jump || row.busy) return;
     row.busy = true;
     try { await jumpInGroup(row.jump.gid, row.jump.acct, whoOnly(row.w) || row.w.name || row.w.provider); } finally { row.busy = false; }
+  }
+  async function jumpFold(f) {
+    if (!f.jump || f.busy) return;
+    f.busy = true;
+    try { await jumpInGroup(f.jump.gid, f.jump.acct, (f.w.name || f.w.provider) + (f.w.model ? " · " + f.w.model : "")); } finally { f.busy = false; }
   }
   function makeRow(w) {
     const li = el("li"), b = el("b");
@@ -3799,7 +3830,6 @@ function routingPage(part) {
       setText(row.subEl, rowSub(row.w, !led && provsOf.get(whoOnly(row.w))?.size > 1, folded));
       row.li.classList.toggle("keyled", led);
     }
-    jumpMarks();
     // how many each group in the group routes to, which folds it when LONG
     const under = new Map();
     for (const id of ids) {
@@ -3847,6 +3877,7 @@ function routingPage(part) {
     }
     for (const [k, s] of subs) if (!want.has(k)) { s.li.remove(); s.wire.remove(); subs.delete(k); }
     for (const [k, f] of folds) if (!want.has("\u0001" + k)) { f.li.remove(); f.wire.remove(); folds.delete(k); }
+    jumpMarks();
     put(place(els));
     // FLIP: from where each was to its new place
     let moved = false;
@@ -4379,7 +4410,7 @@ function routingPage(part) {
           : b === "sooner" ? rowQuota(f, "{n} used · one renewing sooner goes first", "{n} left · one renewing sooner goes first")
           : b === "own" ? rowQuota(f, "{n} used · behind by its provider's own routing ({mode})", "{n} left · behind by its provider's own routing ({mode})", { mode: t(modeOf(w.routing)[0]) })
           : soon ? rowQuota(f, "{n} used · renews in {d}", "{n} left · renews in {d}", { d: dur(soon - n) }) : rowQuota(f, "{n} used", "{n} left");
-      } else if (w.kind === "account") s = (!day && (winParts(w, card, w.model)[0]?.line || cardBalance(w) && t("{n} left", { n: cardBalance(w) }))) || (!day && cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet"));
+      } else if (w.kind === "account") s = (!day && (winParts(w, card, w.model)[0]?.line || cardBalance(w) && t("{n} left", { n: cardBalance(w) }))) || (!day && cardError(w) ? t("Allowance unavailable — hover for why") : !day && !card && seatFreeModel(w) ? t("free · costs nothing") : t("what's left not known yet"));
       // another computer's magpie not weighed here: its card as the Usage
       // page read it from there, or why it couldn't (Yi_timeL on X: its
       // ChatGPT said "one key" under a Claude with its week)
@@ -4465,7 +4496,8 @@ function routingPage(part) {
       // refresh had a full bar, its used 0 read as all of it left)
       const blank = out || !day && !!w.unread && !card;
       const empty = !day && !w.free && (w.balance != null ? !(w.balance > 0) : !w.known && !card && !!cardBalance(w) && !!globalThis.quotaAtZero?.(cardFor(w)));
-      const bar = blank || empty || (w.known || (w.capped > 0 && w.used != null)) && !w.free && w.balance == null;
+      const cardBar = !day && !w.free && !w.unlisted && w.kind === "account" && w.balance == null && !!card && !!barWindow(familyWindows(stopping(card).windows) || []);
+      const bar = blank || empty || (w.known || cardBar || (w.capped > 0 && w.used != null)) && !w.free && w.balance == null;
       row.li.classList.toggle("nobar", !bar);
       row.bi.style.width = !bar || blank ? "0" : empty ? fill({ used: 100 }) : fill(v);
       // and the tick of how much of its window's time has gone by: the
@@ -6444,6 +6476,21 @@ function routingPage(part) {
     const ws = q.windows.filter((x) => !x.forModels || has(x.forModels));
     return ws.length === q.windows.length ? q : ws.length ? { ...q, windows: ws } : null;
   }
+  // seatFreeModel: w's model costs nothing on its provider, as its card's
+  // freeModels (WithModelScope) or /api/groups' model list says. Used when
+  // no stopping window counts the model and its card has no window for it
+  // either (chen on Discord: WorkBuddy AI's deepseek-v4.1-flash at x0.00
+  // before any day's tokens were spent): the seat and its collapsed fold
+  // say "free · costs nothing" with no bar instead of a fake 100% left or
+  // "what's left not known yet".
+  function seatFreeModel(w) {
+    const id = String(w.model || "").toLowerCase();
+    if (!id) return false;
+    const q = cardFor(w);
+    if (q?.freeModels?.some((k) => String(k).toLowerCase() === id)) return true;
+    const m = w.provider ? modelOf(w.provider + "/" + w.model) : null;
+    return !!m?.free;
+  }
   function cardFor(w) {
     if (!Array.isArray(quotas)) return null;
     // a key's plan (PlanQuotas: an OpenCode Go or Coding Plan key) by its
@@ -6601,7 +6648,7 @@ function routingPage(part) {
     const q = day || w.free || w.balance != null ? null : seatCard(w);
     const ws = q ? familyWindows(stopping(q).windows) || [] : [];
     const x = barWindow(ws);
-    if (!x || x.name === (w.usedWindow || (ws.length === 1 ? x.name : ""))) return w;
+    if (!x || (w.known && x.name === (w.usedWindow || (ws.length === 1 ? x.name : "")))) return w;
     const count = x.limit > 0 ? { amount: x.amount, limit: x.limit, unit: x.unit } : { amount: undefined, limit: undefined, unit: undefined };
     return { ...w, used: x.used, usedWindow: (familyWindows(q.windows) || []).length > 1 ? x.name : "", ...count, usedRenews: x.resetsAt || "", renews: [] };
   }
@@ -6624,7 +6671,9 @@ function routingPage(part) {
   // (#6861, chen2652: clicked once, it took every fold's bar away here
   // for good, with no word of why)
   function foldQuota(ms, model = "") {
-    if (ms.length < 2 || ms.some((m) => m.w.free)) return null;
+    if (ms.length < 2) return null;
+    if (ms.every((m) => m.w.free)) return { head: t("free · costs nothing"), wins: [], bar: null, tip: "" };
+    if (ms.some((m) => m.w.free)) return null;
     const all = ms.map((m) => cardFor(m.w)).filter(Boolean);
     if (new Set(all).size !== all.length) return null;
     // each as its seat has it, its model's windows (seatCard)
@@ -6636,7 +6685,12 @@ function routingPage(part) {
       else if (!q || q.error || !q.windows?.length && !q.balance && !q.balanceParts?.length) unknown++;
       else bare++;
     }
-    if (cards.length < 2) return null;
+    if (cards.length < 2) {
+      if (ms.every((m) => !m.w.known && !signedOut(m.w) && !cardError(m.w) && seatFreeModel(m.w))) {
+        return { head: t("free · costs nothing"), wins: [], bar: null, tip: "" };
+      }
+      return null;
+    }
     const mixed = new Set(cards.map((q) => q.plan || "")).size > 1;
     if (!window.mergeQuotas) { quotaAllJS().then(renderAll); return null; }
     const alike = (w) => !mixed || w.how === "c";
@@ -10975,7 +11029,7 @@ function routingPage(part) {
     plugin: "The plugin orders each request as it comes.",
   };
   function planRow(g, r, i, routing, out, onRow) {
-    const acct = planAccount(r), first = sameAccount(acct, g.first);
+    const acct = planAccount(r), first = !isGroupPin(g.first) && sameAccount(acct, g.first);
     const li = el("li", (i === 0 ? "on" : "") + (out || r.rest || r.paused ? " off" : ""));
     li.dataset.k = (out ? "out:" : "") + (r.id || r.member + "|" + r.provider + "|" + (r.who || ""));
     // who serves it and its model; the account or key it goes out on
@@ -11018,7 +11072,7 @@ function routingPage(part) {
     if (signedOut(r)) return t("Sign-in required");
     if (out) return r.capped && !r.unread || r.pastCap ? t("at its usage cap") : r.unread ? t("usage not known") : t("can't take it now");
     const used = () => {
-      if (!r.known) return r.kind === "key" && r.tokens ? t("{n} tokens lately", { n: tokens(r.tokens) }) : t("usage not known");
+      if (!r.known) return r.kind === "key" && r.tokens ? t("{n} tokens lately", { n: tokens(r.tokens) }) : r.kind === "account" && !seatCard(r) && seatFreeModel(r) ? t("free · costs nothing") : t("usage not known");
       const d = inD(r.renews?.[0]);
       return d ? t("{n} used · renews in {d}", { n: pct(r.used), d }) : t("{n} used", { n: pct(r.used) });
     };
@@ -11687,18 +11741,65 @@ function routingPage(part) {
       if (g) shareSheet(g);
     }, "Share", "rt-sharemenu", "right");
   };
+  // galHeadFloat: keep the gallery's head (Back, Search, Sort, Share…) pinned
+  // at the top of #view-gallery with a frosted band once scrolled (chen on
+  // Discord), measuring the view's padding so the band never overflows sideways
+  let galHeadWired = null, galHeadRO = null, galHeadRaf = 0;
+  function galHeadMeasure() {
+    const v = galView();
+    if (!v) return;
+    const cs = getComputedStyle(v);
+    for (const [k, val] of [["pt", cs.paddingTop], ["pl", cs.paddingLeft], ["pr", cs.paddingRight]]) {
+      if (v.style.getPropertyValue("--gal-" + k) !== val) v.style.setProperty("--gal-" + k, val);
+    }
+    const h = galHead.offsetHeight;
+    if (h) {
+      const hv = h + "px";
+      if (v.style.getPropertyValue("--gal-head-h") !== hv) v.style.setProperty("--gal-head-h", hv);
+    }
+  }
+  function galHeadFloat() {
+    const v = galView();
+    if (!v) return;
+    galHead.classList.toggle("stuck", !v.hidden && !galShown && v.scrollTop > 2);
+  }
+  function galHeadWire() {
+    const v = galView();
+    if (!v || galHeadWired === v) return;
+    galHeadWired = v;
+    v.addEventListener("scroll", galHeadFloat, { passive: true });
+    addEventListener("resize", () => { galHeadMeasure(); galHeadFloat(); });
+    if (typeof ResizeObserver === "function") {
+      galHeadRO?.disconnect();
+      galHeadRO = new ResizeObserver(() => {
+        if (galHeadRaf) return;
+        galHeadRaf = requestAnimationFrame(() => { galHeadRaf = 0; galHeadMeasure(); galHeadFloat(); });
+      });
+      galHeadRO.observe(v);
+      galHeadRO.observe(galHead);
+    }
+    galHeadMeasure();
+    galHeadFloat();
+  }
   window.routingGalleryHome = (main) => {
     const to = main?.querySelector("#rtGallery") || $("#rtGallery");
     if (to && galSec.parentElement !== to) to.append(galSec);
+    galHeadWire();
   };
   window.routingGalleryHome();
   if ($("#rtGallery")) byWidth($("#rtGallery"), { max520: (w) => w <= 520 });
+  // preview cache for opened gallery groups, keyed by source + imported + local model set
+  const galPreviewCache = new Map();
+  let galOpenSeq = 0;
+  const galModelsKey = () => (groups?.models || []).map((m) => m.id).join("\n");
+  const galCacheKey = (c) => `${c.id}\n${c.imported || ""}`;
   // opened: the list read again when it is a minute old, kept on the page
   // meanwhile; a group still open stays open
   // galAgain: a group shared or taken down here is in the gallery, or
   // gone from it, at once when it is open, else when it is next opened
   function galAgain() {
     gComm.at = 0;
+    galPreviewCache.clear();
     if (view === "gallery" && !galShown) askGallery(0);
   }
   window.routingGalleryOpen = () => {
@@ -11798,6 +11899,9 @@ function routingPage(part) {
     }
     galBody.classList.toggle("busy", !!gComm.busy && !later && !!gComm.list);
     replaceKeeping(galBody, parts);
+    galHeadWire();
+    galHeadMeasure();
+    galHeadFloat();
     // watched again on each draw, so a button still in view once a page
     // is in asks for the next
     const near = nearOf();
@@ -11873,23 +11977,111 @@ function routingPage(part) {
     if (c.description) card.append(el("div", "about", c.description));
     card.append(el("div", "mem", (c.members || []).map(sharedModel).join(memberJoin(c))));
     card.append(galFacts(c));
-    card.onclick = () => openShared(c);
-    card.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openShared(c); } };
+    card.onclick = () => openShared(c, card);
+    card.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openShared(c, card); } };
     return card;
   }
+  function animateGalOpen(from) {
+    const dhead = galBody.querySelector(".rt-gal-dhead");
+    const detail = galBody.querySelector(".rt-gal-detail");
+    if (!detail) return;
+    if (still()) {
+      detail.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: "ease-out" });
+      dhead?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: "ease-out" });
+      return;
+    }
+    dhead?.animate(
+      [{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }],
+      { duration: 220, easing: ENTER },
+    );
+    const to = detail.getBoundingClientRect();
+    if (from && from.width > 0 && from.height > 0 && to.width > 0 && to.height > 0) {
+      const s = Math.max(0.62, Math.min(1, from.width / to.width));
+      const dx = from.left - to.left;
+      const dy = from.top - to.top;
+      const w = Math.min(to.width, from.width / s);
+      const h = Math.min(to.height, from.height / s);
+      const right = Math.max(0, to.width - w);
+      const bottom = Math.max(0, to.height - h);
+      const r = Math.min(12, from.height / 2) / s;
+      detail.animate([
+        { transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${s})`, clipPath: `inset(0px ${right}px ${bottom}px 0px round ${r}px)`, opacity: 0.75 },
+        { transformOrigin: "0 0", transform: "none", clipPath: "inset(0px round 12px)", opacity: 1 },
+      ], { duration: 280, easing: ENTER });
+    } else {
+      detail.animate(
+        [{ opacity: 0, transform: "translateY(10px) scale(.985)" }, { opacity: 1, transform: "none" }],
+        { duration: 240, easing: ENTER },
+      );
+    }
+  }
   // openShared: a group's own view on the page, its plan asked for; the
-  // list's place kept for Back
-  async function openShared(c) {
+  // list's place kept for Back. Waits a brief beat for groups/preview before
+  // morphing from the clicked card so fast replies land directly on the
+  // complete stage without flashing an intermediate model list (chen on Discord).
+  async function openShared(c, cardEl) {
+    const seq = ++galOpenSeq;
+    const srcEl = cardEl || galBody.querySelector(`.rt-gal-card[data-id="${CSS.escape(c.id)}"]`);
+    const fromRect = srcEl?.isConnected ? srcEl.getBoundingClientRect() : null;
     galTop = galView()?.scrollTop || 0;
-    galShown = c;
-    galPlan = null;
-    galGroup = null;
     galModels = false;
     galUse = {};
+    const hit = galPreviewCache.get(galCacheKey(c));
+    const warm = hit && hit.modelsKey === galModelsKey() && Date.now() - hit.at < 60e3;
+    if (warm) {
+      galShown = c;
+      galPlan = hit.plan;
+      galGroup = hit.group;
+      renderGallery();
+      if (galView()) galView().scrollTop = 0;
+      galSec.querySelector(".rt-gal-back")?.focus({ preventScroll: true });
+      animateGalOpen(fromRect);
+      return;
+    }
+    galPlan = null;
+    galGroup = null;
+    const ask = galAsk = {};
+    const pending = api("groups/preview", { source: c.id, into: c.imported || "", use: galUse }).then(
+      (p) => {
+        galPreviewCache.set(galCacheKey(c), { plan: p.plan, group: p.shared?.group || null, modelsKey: galModelsKey(), at: Date.now() });
+        return { ok: true, p };
+      },
+      (e) => ({ ok: false, e }),
+    );
+    const early = await Promise.race([
+      pending,
+      new Promise((r) => setTimeout(() => r(null), 180)),
+    ]);
+    if (seq !== galOpenSeq || galAsk !== ask) return;
+    if (galView()?.hidden) return;
+    galShown = c;
+    if (early) {
+      if (early.ok) {
+        galPlan = early.p.plan;
+        galGroup = early.p.shared?.group || null;
+      } else {
+        galPlan = { err: early.e.message };
+      }
+    }
     renderGallery();
     if (galView()) galView().scrollTop = 0;
     galSec.querySelector(".rt-gal-back")?.focus({ preventScroll: true });
-    return askShared(c);
+    animateGalOpen(fromRect);
+    if (early) return;
+    const res = await pending;
+    if (seq !== galOpenSeq || galShown !== c || galAsk !== ask) return;
+    const hadSkel = !!galBody.querySelector(".rt-gal-skflow");
+    if (res.ok) {
+      galPlan = res.p.plan;
+      galGroup = res.p.shared?.group || null;
+    } else {
+      galPlan = { err: res.e.message };
+    }
+    renderGallery();
+    if (hadSkel) {
+      const flowEl = galBody.querySelector(".rt-gal-detail .rt-gf");
+      flowEl?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+    }
   }
   // askShared: the opened group's plan with the user's picks; the last
   // asked is the one shown
@@ -11897,6 +12089,9 @@ function routingPage(part) {
     const ask = galAsk = {};
     try {
       const p = await api("groups/preview", { source: c.id, into: c.imported || "", use: galUse });
+      if (!Object.keys(galUse).length) {
+        galPreviewCache.set(galCacheKey(c), { plan: p.plan, group: p.shared?.group || null, modelsKey: galModelsKey(), at: Date.now() });
+      }
       if (galShown === c && galAsk === ask) { galPlan = p.plan; galGroup = p.shared?.group || null; renderGallery(); }
     } catch (e) {
       if (galShown !== c || galAsk !== ask) return;
@@ -11905,10 +12100,18 @@ function routingPage(part) {
     }
   }
   function closeShared() {
+    galOpenSeq++;
     const id = galShown?.id;
     galShown = null;
     renderGallery();
     if (galView()) galView().scrollTop = galTop;
+    galHeadFloat();
+    if (galCards.isConnected) {
+      galCards.animate(
+        still() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: "scale(.985)" }, { opacity: 1, transform: "none" }],
+        { duration: 180, easing: ENTER },
+      );
+    }
     galBody.querySelector(`.rt-gal-card[data-id="${CSS.escape(id || "")}"]`)?.focus({ preventScroll: true });
   }
   // galFlow: a shared group played as the Routing page plays a request,
@@ -12047,9 +12250,11 @@ function routingPage(part) {
     const fly = (c, p, rev, ms) => new Promise((res) => trips.push({ c, p, rev, t0: clock, dur: still() ? 0 : ms, res }));
     function layout() {
       const r = stage.getBoundingClientRect();
-      if (!r.width) return;
-      const box = (e) => { const b = e.getBoundingClientRect(); return { l: b.left - r.left, r: b.right - r.left, t: b.top - r.top, b: b.bottom - r.top, cx: (b.left + b.right) / 2 - r.left, cy: (b.top + b.bottom) / 2 - r.top }; };
-      for (const e of [wires, sky]) e.setAttribute("viewBox", `0 0 ${r.width} ${r.height}`);
+      const sw = stage.offsetWidth, sh = stage.offsetHeight;
+      if (!r.width || !sw || !sh) return;
+      const sx = r.width / sw, sy = r.height / sh;
+      const box = (e) => { const b = e.getBoundingClientRect(); return { l: (b.left - r.left) / sx, r: (b.right - r.left) / sx, t: (b.top - r.top) / sy, b: (b.bottom - r.top) / sy, cx: ((b.left + b.right) / 2 - r.left) / sx, cy: ((b.top + b.bottom) / 2 - r.top) / sy }; };
+      for (const e of [wires, sky]) e.setAttribute("viewBox", `0 0 ${sw} ${sh}`);
       const s = box(src), h = box(hub);
       wSrc.setAttribute("d", h.l > s.r ? `M${s.r} ${s.cy} L${h.l} ${h.cy}` : `M${s.cx} ${s.b} L${h.cx} ${h.t}`);
       for (const x of rows) {
@@ -12113,7 +12318,7 @@ function routingPage(part) {
       z.style.cssText = `position:absolute;visibility:hidden;left:0;top:0;min-height:0;width:${w}px`;
       S.append(z);
       let h = 0;
-      for (const s of said) { z.textContent = s; h = Math.max(h, z.getBoundingClientRect().height); }
+      for (const s of said) { z.textContent = s; h = Math.max(h, z.offsetHeight); }
       z.remove();
       cap.style.minHeight = Math.ceil(h) + "px";
     }
@@ -12310,7 +12515,21 @@ function routingPage(part) {
     }
     card.append(how);
     const flow = plan && galGroup ? galFlow(c, galGroup, plan) : null;
+    const waitingFlow = !galPlan && !!(c.rules || (c.members?.length || 0) >= 2);
     if (flow) card.append(flow);
+    else if (waitingFlow) {
+      const sk = el("div", "rt-gal-skflow");
+      sk.setAttribute("role", "status");
+      sk.setAttribute("aria-busy", "true");
+      sk.setAttribute("aria-label", t("Loading…"));
+      const stage = el("div", "rt-gal-skflow-stage");
+      const rows = el("div", "rt-gal-skflow-rows");
+      const nRows = Math.max(2, Math.min(c.rules ? c.rules + 1 : (c.members?.length || 3), FLOW_SIM));
+      for (let i = 0; i < nRows; i++) rows.append(el("span", "skeleton rt-gal-skflow-row"));
+      stage.append(el("span", "skeleton rt-gal-skflow-node"), el("span", "skeleton rt-gal-skflow-node"), rows);
+      sk.append(stage, el("span", "skeleton rt-gal-skflow-cap"));
+      card.append(sk);
+    }
     // its models, each as it would be here once the plan is in; under the
     // stage, which shows them, folded
     const list = el("div", "rt-gimp-list rt-gal-models");
@@ -12321,7 +12540,7 @@ function routingPage(part) {
       if (!m.wait && m.near && m.here === m.near) row.append(el("span", "note", t("picked by magpie")));
       list.append(row);
     }
-    if (flow) {
+    if (flow || waitingFlow) {
       const fold = el("button", "rt-gal-sub");
       fold.type = "button";
       fold.append(t("Models"), svg("m6.8 5.5 2.5 2.5-2.5 2.5", 12, 1.8));

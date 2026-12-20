@@ -24,6 +24,7 @@ import (
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/egress"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/lazy"
 	"github.com/yetone/magpie/internal/library"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
@@ -1414,6 +1415,27 @@ func providerInfo(p provider.Provider, agents []agentUse) providerJSON {
 // given: the vendor's list read once for the picks, what is exposed and
 // the newest of each family, as each read builds it whole.
 func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUse, desktop map[string]string) providerJSON {
+	return providerInfoIn(p, ls, agents, desktop, &infoSets{})
+}
+
+// infoSets are the model-id sets providerInfoWith builds for a provider:
+// what it exposes, the newest of each family, and those listed. A
+// Providers refresh keeps one of each for all its providers, emptied from
+// one to the next: three made for each provider were ~230 of a refresh's
+// ~1,360 allocations.
+type infoSets struct{ exposed, newest, seen map[string]bool }
+
+// empty is *m with nothing in it, made at n when there is none yet.
+func (infoSets) empty(m *map[string]bool, n int) map[string]bool {
+	if *m == nil {
+		*m = make(map[string]bool, n)
+	} else {
+		clear(*m)
+	}
+	return *m
+}
+
+func providerInfoIn(p provider.Provider, ls provider.Listing, agents []agentUse, desktop map[string]string, sets *infoSets) providerJSON {
 	avail := ls.Available
 	accountCaps, windowCaps := p.CapShares()
 	out := providerJSON{
@@ -1662,14 +1684,15 @@ func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUs
 	if p.Account != nil {
 		out.AccountRests = accountRests(p.ID)
 	}
-	// both made at their size: grown from empty, exposed was the most
-	// allocations of a Providers refresh's (~100 of ~1,700)
+	// both made at their size (grown from empty, exposed was the most
+	// allocations of a Providers refresh's, ~100 of ~1,700), and once a
+	// refresh (sets)
 	exposedList := ls.Exposed
-	exposed := make(map[string]bool, len(exposedList))
+	exposed := sets.empty(&sets.exposed, len(exposedList))
 	for _, m := range exposedList {
 		exposed[m.ID] = true
 	}
-	newest := make(map[string]bool, len(ls.Newest))
+	newest := sets.empty(&sets.newest, len(ls.Newest))
 	for _, m := range ls.Newest {
 		newest[m.ID] = true
 	}
@@ -1694,7 +1717,9 @@ func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUs
 	set := held
 	noAPI := p.NoAPIListed()
 	fast := provider.FastCheckOf(p)
-	ultraModels := sync.OnceValue(provider.UltraModels)
+	// the provider's, not a model's: asked once, not for each model
+	offers := provider.FastOfferable(p)
+	ultraModels := lazy.Value(provider.UltraModels)
 	// the provider's catalogs worked out once, and each model priced once
 	// for its list price and whether it is free
 	pricer := p.Pricer()
@@ -1735,7 +1760,7 @@ func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUs
 		}
 		return peakKinds[key]
 	}
-	listedNames := sync.OnceValue(func() map[string]provider.NameCount { return provider.NamesListed("") })
+	listedNames := lazy.Value(func() map[string]provider.NameCount { return provider.NamesListed("") })
 	named := func(m catalog.Model, on bool) modelJSON {
 		ref := refsOf.join(p.ID, m.ID)
 		refs = append(refs, ref)
@@ -1755,7 +1780,7 @@ func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUs
 		if levels := held.ModelEffortOverrides[ref]; len(levels) > 0 {
 			j.ListedEfforts, j.Efforts, j.Override = j.Efforts, slices.Clone(levels), true
 		}
-		j.FastOffered, j.Offers = held.ModelFastOffered[ref], provider.FastOfferable(p)
+		j.FastOffered, j.Offers = held.ModelFastOffered[ref], offers
 		list, listed, free := pricer.Prices(set, m.ID)
 		j.Zero = !m.Free && free
 		if j.Keys, j.KeyCount = keysApart(m.Keys, onKeys, keyAt); j.KeyCount == len(j.Keys) {
@@ -1892,7 +1917,7 @@ func providerInfoWith(p provider.Provider, ls provider.Listing, agents []agentUs
 	// size: grown by append for the decision models and the picks it
 	// lacked, and again to put those picks in front, it was 8 MB of what
 	// twenty polls of the Providers page allocated with real accounts
-	seen := make(map[string]bool, len(avail))
+	seen := sets.empty(&sets.seen, len(avail))
 	for _, m := range avail {
 		seen[m.ID] = true
 	}
@@ -2296,10 +2321,11 @@ func providersState() providersJSON {
 	media := []gwMediaJSON{}
 	partners, presets := provider.Partners(), provider.Presets()
 	s.Presets = make([]presetJSON, 0, len(partners)+len(presets))
+	var sets infoSets // one for every provider's info
 	for _, p := range all {
 		// a preset is added once any provider is its, whatever its id
 		have[p.ID], have[p.Preset] = true, true
-		info := providerInfoWith(p, provider.KeptListing(p), uses, desktop)
+		info := providerInfoIn(p, provider.KeptListing(p), uses, desktop, &sets)
 		if p.IsRemoteMagpie() {
 			if remoteMCP == nil {
 				remoteMCP = library.RemoteMCPOn()
@@ -3372,7 +3398,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			}
 			var old *provider.Provider
 			if req.New && in.NativeCompaction && !in.CarriesCompaction() {
-				fail(rw, fmt.Errorf("%s can't carry Codex's native compaction: only a provider with a Responses API, a ChatGPT account or GitHub Copilot can", cmp.Or(in.Name, in.ID)))
+				fail(rw, fmt.Errorf("%s can't carry Codex's native compaction: a Responses provider or account must support compaction, and plugins must declare it", cmp.Or(in.Name, in.ID)))
 				return
 			}
 			if req.New {
@@ -3816,7 +3842,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				// native compaction only where the wire carries it: a
 				// signed-in account is told by the one saved
 				if in.NativeCompaction && !in.CarriesCompaction() && (old == nil || old.Account == nil || !old.CarriesCompaction()) {
-					fail(rw, fmt.Errorf("%s can't carry Codex's native compaction: only a provider with a Responses API, a ChatGPT account or GitHub Copilot can", cmp.Or(in.Name, in.ID)))
+					fail(rw, fmt.Errorf("%s can't carry Codex's native compaction: a Responses provider or account must support compaction, and plugins must declare it", cmp.Or(in.Name, in.ID)))
 					return
 				}
 				// the editor's picks are made from the list it shows: a

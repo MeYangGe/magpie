@@ -51,6 +51,7 @@ const providerUsage = `usage:
                                           quota.<name>.url=… quota.<name>.method=GET|POST quota.<name>.reset=…
                                           quota.<name>.period=day|week|month quota.<name>.models=a,b
                                           quota.<name>.stats=true quota.<name>.alert=80
+                                          quota.<name>.expiring=sum(a.*.expiring) quota.<name>.expires=a.*.expires_at
                                           (an allowance the vendor keeps apart under this key; quota.<name>= with
                                           an empty value removes one)
                                           codex=as-sent sends Codex's Responses requests as Codex sent them
@@ -510,6 +511,7 @@ func models(args []string) error {
 	bad := provider.FileError() // as in providers: said, not "no models yet"
 	var hidden []provider.Entry
 	agentID := ""
+	v1 := advertisedURL() + "/v1"
 	if len(args) > 0 {
 		q := strings.TrimPrefix(args[0], "--agent=")
 		if q == "--agent" && len(args) > 1 {
@@ -520,6 +522,7 @@ func models(args []string) error {
 			return err
 		}
 		agentID = a.ID
+		v1 = a.V1(advertisedURL()) // the address magpie writes it (#10853)
 		entries, hidden = provider.CatalogFor(agentID)
 	}
 	if _, only := provider.PickedModels(agentID); len(entries) == 0 && agentID != "" && only {
@@ -576,7 +579,7 @@ func models(args []string) error {
 			fmt.Println(faint.Render("    magpie provider models " + p.ID + " +<model> exposes one"))
 		}
 	}
-	fmt.Println(faint.Render("  " + advertisedURL() + "/v1"))
+	fmt.Println(faint.Render("  " + v1))
 	return bad
 }
 
@@ -2018,7 +2021,7 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 	}
 	if p.NativeCompaction && !p.CarriesCompaction() {
 		if compactionSet {
-			return fmt.Errorf("compaction=native: %s can't carry Codex's own compaction; only a provider with a Responses API (responses=), a ChatGPT account or GitHub Copilot can", p.Name)
+			return fmt.Errorf("compaction=native: %s can't carry Codex's own compaction; a Responses provider or account must support compaction, and plugins must declare it", p.Name)
 		}
 		p.NativeCompaction = false
 	}
@@ -2105,6 +2108,10 @@ func setQuotaGroupPair(p *provider.Provider, rest, value string, edits map[strin
 		}
 	case "reset":
 		g.Reset = value
+	case "expiring":
+		g.RunsOut = value
+	case "expires":
+		g.RunsOutAt = value
 	case "period":
 		switch period := strings.ToLower(strings.TrimSpace(value)); period {
 		case "", "day", "week", "month":
@@ -2142,7 +2149,7 @@ func setQuotaGroupPair(p *provider.Provider, rest, value string, edits map[strin
 }
 
 func quotaGroupField(field string) bool {
-	return slices.Contains([]string{"used", "limit", "url", "method", "reset", "period", "models", "stats", "alert"}, strings.ToLower(field))
+	return slices.Contains([]string{"used", "limit", "url", "method", "reset", "expiring", "expires", "period", "models", "stats", "alert"}, strings.ToLower(field))
 }
 
 func quotaGroupText(g provider.QuotaGroup) string {
@@ -2162,6 +2169,9 @@ func quotaGroupText(g provider.QuotaGroup) string {
 	}
 	if g.Period != "" {
 		parts = append(parts, "period "+g.Period)
+	}
+	if g.RunsOut != "" || g.RunsOutAt != "" {
+		parts = append(parts, "expiring "+g.RunsOut+" at "+g.RunsOutAt)
 	}
 	if len(g.Models) > 0 {
 		parts = append(parts, "models "+strings.Join(g.Models, ","))
