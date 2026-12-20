@@ -2192,6 +2192,10 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .led-hscroll::-webkit-scrollbar-button, .led-hscroll::-webkit-scrollbar-corner { display: none; }
 .reads-note { margin-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .reads-note p { margin: 0; }
+/* under the empty Overview's .none, the note is the card's own content: the
+   .none already keeps its bottom padding, so only the sides and foot are
+   left to keep the words and the button off the card's border */
+.stats.empty .reads-note { margin-top: 0; padding: 0 16px 18px; }
 .reads-later { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 9px; padding: 8px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 .reads-later[hidden] { display: none; }
 .reads-later p { margin: 0; flex: 1 1 260px; min-width: 0; color: var(--muted); line-height: 1.45; }
@@ -4293,6 +4297,8 @@ body.panel .row.provider.pv-added::before { border-radius: 10px; }
 .acc .aq { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-left: 25px; font-size: 10.5px; color: var(--muted); min-height: 14px; }
 /* its refresh always shown, after its plan on the line that never wraps: on the readings' line it added a line where the meters filled it (the owner asked for a button here) */
 .acc-line > .quota-refresh { width: 14px; margin: 0 0 0 -5px; opacity: 1; }
+.accts.keys .acc > .quota-refresh { width: 22px; height: 22px; margin: 0; border-radius: 5px; color: var(--muted); opacity: 1; flex: none; }
+.accts.keys .acc > .quota-refresh:hover { color: var(--fg); background: var(--pill-hover); }
 .acc .aq-w { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; max-width: 100%; white-space: nowrap; }
 /* a window named for a long model ends in an ellipsis inside the row,
    its meter and its own cap wrapping under it whole (chen on Discord) */
@@ -5333,8 +5339,16 @@ body.panel #find { display: none; }
    held apart from Off and On. By the controls, not a row's id: the
    images row reuses them and had .prefs .val's 2px (rigentei on X). Each
    row's line, a download, a device or an error, wraps whole by
-   .row.pref .sub */
-.prefs .row.pref > .val.pm-val { gap: 8px; }
+   .row.pref .sub. On narrow screens, turning an installed model off adds
+   Delete model beside the picker and switch: without max-width: 100% and
+   wrapping, .prefs .val's 60% cap pushed the Off/On switch past the screen
+   (ErEbus on Discord). */
+#privacyModelRow, #imageReaderRow { flex-wrap: wrap; row-gap: 8px; }
+#privacyModelRow > .who, #imageReaderRow > .who { flex: 1 1 14em; min-width: 0; }
+.prefs .row.pref > .val.pm-val { gap: 8px; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+.prefs .row.pref > .val.pm-val > .pm-model { min-width: 0; max-width: 100%; }
+.prefs .row.pref > .val.pm-val > .pm-model > span { overflow: var(--line-clip, hidden); min-width: 0; text-overflow: ellipsis; }
+.prefs .row.pref > .val.pm-val > .segs { margin-left: 0; }
 /* Privacy › how it's found: the rules, always on while anything is masked,
    and the local model, which says why it can't be used while nothing is */
 .static-pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--muted); background: var(--pill); white-space: nowrap; }
@@ -6024,6 +6038,7 @@ body.panel .modal { padding: 16px 12px; }
   body.web .row.pref > .who { flex-basis: 100%; }
   body.web .row.pref .sub { white-space: normal; }
   body.web .row.pref .segs { margin-left: 0; max-width: 100%; flex-wrap: wrap; }
+  body.web .prefs .row.pref > .val.pm-val { margin-left: 0; justify-content: flex-start; }
   body.web .row.pref .warm-at.times { max-width: 100%; }
   body.web .proxy-segs { margin-left: 0; align-items: flex-start; }
   body.web .proxy-controls, body.web .proxy-auth { justify-content: flex-start; }
