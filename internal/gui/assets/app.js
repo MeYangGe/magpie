@@ -1694,13 +1694,13 @@ function expandLink(a) {
     // and Kimi Code's Subagents line (kimisub.js) and Hermes's other
     // profiles and side tasks (hermesrows.js) are there to measure
     const kim = wired && subLine(a) && !window.kimiSubLine, spd = wired && speedOf(a) && !window.speedField, hrm = wired && a.fields.some(hermesBot) && !window.hermesRows;
-    const abt = !!(want && hasAgentAbout(a) && !window.agentAboutRows);
+    const abt = !!(want && hasAgentAbout(a) && !window.agentAboutRows), msk = !!(want && a.wired && !window.agentMaskRow);
     // sheet measures once: its settings are read first (#5360, chiperman)
-    if ((own && (!prefs || compact)) || kim || spd || hrm || abt) {
+    if ((own && (!prefs || compact)) || kim || spd || hrm || abt || msk) {
       const label = [...b.childNodes];
       b.disabled = true;
       saving(b, t("Loading…"));
-      try { await Promise.all([own && !prefs && loadSettings(), compact && import("./agentcompact.js"), kim && import("./kimisub.js"), spd && import("./agentspeed.js"), hrm && import("./hermesrows.js"), abt && import("./agentabout.js")]); }
+      try { await Promise.all([own && !prefs && loadSettings(), compact && import("./agentcompact.js"), kim && import("./kimisub.js"), spd && import("./agentspeed.js"), hrm && import("./hermesrows.js"), abt && import("./agentabout.js"), msk && import("./agentmask.js")]); }
       catch (e) { if (request === agentExpandRequest && b.isConnected) statusErr(e); return; }
       finally { b.disabled = false; doneSaving(b); b.replaceChildren(...label); }
       if (request !== agentExpandRequest || !b.isConnected || view !== "agents") return;
@@ -2507,7 +2507,9 @@ function connectPanel(a, { fields, fieldBtn }) {
       list.hidden = true;
       loadSettings().then(() => { list.hidden = false; }, statusErr);
     }
-  }
+    // its own masking under Advanced: in the list's (agentcompact.js), or
+    // in one of its own (agentmask.js, rgb_cn on X)
+  } else window.agentMaskRow?.(a, kv);
   if (a.launch) {
     const cp = el("button", "ag-quiet", t("Copy"));
     cp.type = "button";
@@ -2749,10 +2751,6 @@ async function loadCLIs(again = 0) {
 const updateCLI = (...x) => import("./agentcli.js").then(() => updateCLINow(...x), (e) => (status(e.message, "err"), e.message));
 // askUninstall: the ask before an agent's CLI is uninstalled (agentcli.js)
 const askUninstall = (a) => import("./agentcli.js").then(() => askUninstallNow(a), statusErr);
-
-// "Pi 1.0.9 → 1.1.0", or the name and the version now when the one before
-// isn't known or is the same
-const versionChange = (name, from, to) => from && to && from !== to ? `${name} ${from} → ${to}` : [name, to].filter(Boolean).join(" ");
 
 // ---------- Update all (#727) ----------
 // Two or more agents' CLIs behind: a line updates them all, one at a time
@@ -4558,6 +4556,7 @@ async function load(again) {
   if (state?.configBlocked && !configBlockedAsked && $("#modal").hidden) configBlockedAsk(state.configBlocked);
   whatsNewOnce();
   recoveredOnce();
+  netfsOnce();
   // what the user does with magpie: picks changed in another window, the
   // question, the sidebar's More (usefor.js)
   if (!gatewayMode) import("./usefor.js").then(() => self.useForLoad?.(again), () => {});
@@ -4576,6 +4575,17 @@ function recoveredOnce() {
   status(bak
     ? t("{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup of {time}. A change made after that may be missing; the damaged file is kept beside it.", { file: files, time: bak.toLocaleString(intlLang()) })
     : t("{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup. A change made after that may be missing; the damaged file is kept beside it.", { file: files }), "warn", 20000);
+}
+
+// netfsOnce tells, once a page, that magpie's folder is on NFS, SMB or another
+// network filesystem (Linux), where the SQLite files magpie keeps can be
+// corrupted (kitemoon_X on X: /config on an NFS-backed Kubernetes volume).
+let netfsShown = false;
+function netfsOnce() {
+  const ms = state?.netfs || [];
+  if (netfsShown || !ms.length) return;
+  netfsShown = true;
+  status(t("magpie's folder {dir} is on {fs}, a network filesystem, so the databases magpie keeps there can be corrupted. Keep it on a local disk or block storage (a cloud disk, a ReadWriteOnce volume).", { dir: ms.map((m) => m.dir).join(", "), fs: ms[0].fs }), "warn", 20000);
 }
 
 // installFrom: the window's tab, for the new version to open on (Windows, Linux)
@@ -7965,14 +7975,12 @@ function savedProxyButton(ref, onPick) {
   };
   return b;
 }
-function proxyPicker() {
-  const box = el("div", "stack proxy-pick");
-  const hint = el("div", "hint", t(PROXY_HINT[draft.proxyMode || ""]));
-  const addr = input(draft.proxyURL || "", "http://127.0.0.1:7890");
+function proxyRowParts(curMode, curURL, curRef, choices, onSet) {
+  const addr = input(curURL || "", "http://127.0.0.1:7890");
   addr.className = "proxy-url";
-  addr.classList.toggle("off", draft.proxyMode !== "custom");
-  const login = proxyLoginRow(addr, (v) => { draft.proxyURL = v; });
-  const saved = savedProxyButton(draft.proxyRef, (v) => { draft.proxyRef = v; });
+  addr.classList.toggle("off", curMode !== "custom");
+  const login = proxyLoginRow(addr, (v) => onSet({ url: v }));
+  const saved = savedProxyButton(curRef, (v) => onSet({ ref: v }));
   const place = (v) => {
     addr.classList.toggle("off", v !== "custom");
     addr.classList.toggle("gone", v === "saved");
@@ -7980,20 +7988,31 @@ function proxyPicker() {
     login.classList.toggle("gone", v === "saved");
     saved.hidden = v !== "saved";
   };
-  const seg = segs(withSavedMode([["", t("Global proxy")], ["direct", t("Direct")], ["custom", t("Custom")]], draft.proxyMode === "saved"), draft.proxyMode || "", (v) => {
-    draft.proxyMode = v;
-    if (v === "saved" && !draft.proxyRef) {
-      draft.proxyRef = firstSavedRef();
-      saved.textContent = saved.title = savedProxyName(draft.proxyRef);
+  const seg = segs(withSavedMode(choices, curMode === "saved"), curMode || "", (v) => {
+    const patch = { mode: v };
+    if (v === "saved" && !onSet().ref) {
+      patch.ref = firstSavedRef();
+      saved.textContent = saved.title = savedProxyName(patch.ref);
     }
+    onSet(patch);
     place(v);
-    hint.textContent = t(PROXY_HINT[v]);
   });
   seg.classList.add("proxy-mode");
-  place(draft.proxyMode || "");
+  place(curMode || "");
   const row = el("div", "proxy-row"), at = el("div", "proxy-at");
   at.append(addr, saved);
   row.append(seg, at);
+  return { row, login, saved };
+}
+function proxyPicker() {
+  const box = el("div", "stack proxy-pick");
+  const hint = el("div", "hint", t(PROXY_HINT[draft.proxyMode || ""]));
+  const { row, login, saved } = proxyRowParts(draft.proxyMode, draft.proxyURL, draft.proxyRef, [["", t("Global proxy")], ["direct", t("Direct")], ["custom", t("Custom")]], (p) => {
+    if (!p) return { ref: draft.proxyRef };
+    if ("mode" in p) { draft.proxyMode = p.mode; hint.textContent = t(PROXY_HINT[p.mode]); }
+    if ("url" in p) draft.proxyURL = p.url;
+    if ("ref" in p) draft.proxyRef = p.ref;
+  });
   box.append(row, login, hint);
   // its Test, of a saved proxy (IcyLiqu1d on X) or Custom's as typed (7up6666 on X), is in proxies.js
   import("./proxies.js").then(() => proxyPickTest(box, saved, hint), () => {});
@@ -8462,39 +8481,19 @@ function proxyLines(items, hint, foldKeys, { lineOf = proxyLine, own = (it) => !
 }
 // proxyLine: one account's or key's line of proxyLines
 function proxyLine(it) {
-  const k = it.k;
-  const cur = draft.accountProxies[k] || { mode: "", url: "" };
+  const k = it.k, cur = draft.accountProxies[k] || { mode: "", url: "" };
   const line = el("div", "acct-proxy");
   if (it.user) line.dataset.user = it.user;
   if (it.key) line.dataset.key = it.key;
   const who = el("span", "who", it.name);
   who.title = it.name;
-  const addr = input(cur.url || "", "http://127.0.0.1:7890");
-  addr.className = "proxy-url";
-  addr.classList.toggle("off", cur.mode !== "custom");
-  const login = proxyLoginRow(addr, (v) => { draft.accountProxies[k] = { ...(draft.accountProxies[k] || { mode: "custom" }), url: v }; });
-  const saved = savedProxyButton(cur.ref, (v) => { draft.accountProxies[k] = { ...(draft.accountProxies[k] || {}), ref: v }; });
-  const place = (v) => {
-    addr.classList.toggle("off", v !== "custom");
-    addr.classList.toggle("gone", v === "saved");
-    login.classList.toggle("off", v !== "custom");
-    login.classList.toggle("gone", v === "saved");
-    saved.hidden = v !== "saved";
-  };
-  const seg = segs(withSavedMode([["", t("Provider's proxy")], ["direct", t("Direct")], ["custom", t("Custom")]], cur.mode === "saved"), cur.mode || "", (v) => {
-    const now = { ...(draft.accountProxies[k] || {}), mode: v };
-    if (v === "saved" && !now.ref) {
-      now.ref = firstSavedRef();
-      saved.textContent = saved.title = savedProxyName(now.ref);
-    }
-    draft.accountProxies[k] = now;
-    place(v);
+  const { row, login, saved } = proxyRowParts(cur.mode, cur.url, cur.ref, [["", t("Provider's proxy")], ["direct", t("Direct")], ["custom", t("Custom")]], (p) => {
+    const now = draft.accountProxies[k] || {};
+    if (!p) return now;
+    draft.accountProxies[k] = { ...now, ...("url" in p && !now.mode ? { mode: "custom" } : {}), ...p };
   });
-  seg.classList.add("proxy-mode");
-  place(cur.mode || "");
-  const row = el("div", "proxy-row");
-  row.append(seg, addr, saved);
   line.append(who, row, login);
+  import("./proxies.js").then(() => proxyPickTest(line, saved, null, k), () => {});
   return line;
 }
 // accountProxiesOfDraft is each account's own proxy as it is saved — the
@@ -17762,7 +17761,9 @@ function asOfText(q, short = false) {
 // said "7 天 · Opus"); any other name as it is.
 function shortWindow(name) {
   const m = /^(\d+)\s*(minute|hour|day|week|month)s?(\s*·\s*\S.*)?$/i.exec(name || "");
-  return m ? m[1] + { minute: "m", hour: "h", day: "d", week: "w", month: "mo" }[m[2].toLowerCase()] + (m[3] ? " · " + m[3].replace(/^\s*·\s*/, "") : "") : winWord(name);
+  if (!m) return winWord(name);
+  const tail = m[3] ? " · " + m[3].replace(/^\s*·\s*/, "").split(" · ").map((p) => I18N[locale]?.["window: " + p] ?? p).join(" · ") : "";
+  return m[1] + { minute: "m", hour: "h", day: "d", week: "w", month: "mo" }[m[2].toLowerCase()] + tail;
 }
 
 // panelWho names a card's account; a name the user gave it is their own
@@ -19718,12 +19719,6 @@ function mountProvPrefs(slots, agent) {
   // (egress.js; loaded with the rows it draws)
   if (agent === "claude") window.wayOutShown?.();
 }
-function remountProvPrefs() {
-  const m = provPrefMount;
-  if (m?.slots[0].isConnected) return mountProvPrefs(m.slots, m.agent);
-  homeProvPrefRows();
-  provPrefMount = null;
-}
 // provPrefsOn: the agent's warm-up or daily check-in is on
 const provPrefsOn = (a, s = prefs) => !!(a == "codex" ? s.codexWarmup || warmTimes(s.codexWarmAts, s.codexWarmAt).length
   : a == "claude" ? s.claudeWarmup || warmTimes(s.claudeWarmAts, s.claudeWarmAt).length
@@ -20329,17 +20324,9 @@ async function renderSync(v) {
   }
   if (syncOpen === "dav") box.append(syncFile("davForm", v));
   if (v.on) {
-    // the parts left out of sync, Preview a sync and Undo the last sync
-    // (#6428), in syncfiles.js
+    // the parts left out of sync, Preview a sync, Undo the last sync (#6428)
+    // and Sync by itself (#847, #10960), in syncfiles.js
     syncFile("askPreviewRows", box.appendChild(el("div")), v, sub);
-    // how often it syncs by itself, or never: a free 坚果云 account is
-    // allowed only so many requests (#847)
-    const every = v.auto ?? 3;
-    const autoSay = (n) => n ? t("Every {n} minutes while magpie runs", { n }) : t("Off: only Sync now syncs");
-    row(t("Sync by itself"), autoSay(every),
-      segsSay(segs([[0, t("Off")], [3, t("3 min")], [15, t("15 min")], [30, t("30 min")], [60, t("1 hour")]], every, async (m) => {
-        renderSync(await api("davsync/auto", { minutes: m || -1 }).catch((x) => ({ ...v, error: x.message })));
-      }), [0, 3, 15, 30, 60].map(autoSay)));
     // following the server (Ramon317317 on X)
     const follows = !!v.followServer;
     row(t("This computer"), follows
@@ -20872,7 +20859,8 @@ function homeAgentPrefRows() {
 async function openAgentPrefs(a) {
   const ids = agentPrefsOf(a);
   if (!ids) return;
-  try { await loadSettings(); } catch (e) { return statusErr(e); }
+  // its masking among them too (agentmask.js)
+  try { await Promise.all([loadSettings(), a.wired && !window.agentMaskPref && import("./agentmask.js")]); } catch (e) { return statusErr(e); }
   homeAgentPrefRows();
   const ed = el("div", "editor agent-prefs");
   const head = el("div", "ehead");
@@ -23003,7 +22991,7 @@ function navSubs() {
       if (above) at.before(box); else at.after(box);
       box.parentElement.classList.add("with-sub");
     }
-    box.setAttribute("aria-label", (at.querySelector("span[data-t]") || at.querySelector("span"))?.textContent || "");
+    box.setAttribute("aria-label", (at.querySelector(":scope > span[data-t]") || at.querySelector(":scope > span"))?.textContent || "");
     // A late icon read redraws the list while someone may be about to press Enter.
     const focusedTab = box.contains(document.activeElement) && document.activeElement.dataset.of;
     for (const s of box.querySelectorAll(".nav-s, .nav-sl")) s.remove();
@@ -23212,7 +23200,7 @@ function renderCrumb(items) {
     // does: scrolled down, that is gone (chen on Discord)
     if (b && b.dataset.view !== view) up = parts.length, to = b.dataset.view;
     // a plugin's page's tab has its own title, not one translated here
-    if (b) parts.push((b.querySelector("span[data-t]") || b.querySelector("span"))?.textContent || "");
+    if (b) parts.push((b.querySelector(":scope > span[data-t]") || b.querySelector(":scope > span"))?.textContent || "");
     if (up >= 0) parts.push(t(pageName(view)));
     const sub = up < 0 && pvSub();
     if (sub) up = parts.length - 1, back = sub.back, parts.push(sub.name);

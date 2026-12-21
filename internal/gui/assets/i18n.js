@@ -4,6 +4,10 @@
 // works. {name} slots are filled by t(str, vars).
 const I18N = {
   zh: {
+    // a Take over of a project's own skill turned down (library.TakeOverRefused)
+    "{name} is a link: magpie takes over only a folder, and leaves a link as it is": "{name} 是一个链接：magpie 只接管文件夹，链接保持不动",
+    "The library has another skill called {name}: nothing is taken over, so neither is lost. Rename the project's folder, then take it over": "资源库里已经有另一个叫 {name} 的技能：这次没有接管，两边都不会丢。把项目里的文件夹改个名，再接管",
+    "{name} is in the project's git, so the repository gives it to everyone who clones it: magpie leaves it as the project's own": "{name} 在项目的 git 里，克隆这个仓库的人都会拿到它：magpie 让它继续作为项目自带",
     // what the user does with magpie (usefor.js)
     "Your data is yours, not tied to an agent": "数据归你，不绑定 agent",
     "Memory, conversations, instructions, MCP and Skills stay with you. A preference you told Claude Code is still known in Codex.": "记忆、对话记录、指令、MCP、Skills 都在你手里。在 Claude Code 里说过的偏好，换 Codex 也记得。",
@@ -3708,6 +3712,9 @@ const I18N = {
     "Access token only": "仅用访问令牌",
     "Use in Pi": "用于 Pi",
     "Pi signs in to this account and renews it itself; Codex isn't switched to it meanwhile": "Pi 登录这个账号并自行续期；期间 Codex 不会切换到它",
+    "When Pi's ChatGPT account runs low, magpie signs Pi in to the next eligible account with room (skipping the one Codex holds). Takes effect on Pi's next turn.": "当 Pi 所用的 ChatGPT 账号额度不足时，magpie 会自动将 Pi 切换到下一个有额度的可用账号（跳过 Codex 正在使用的账号）。下一轮对话自动生效。",
+    "Pi candidate pool": "Pi 候选账号池",
+    "All available": "全部可用",
     "Kept access token only: requests through magpie use it until it expires; Codex itself isn't signed in to it, as Codex would renew it": "仅用访问令牌：经 magpie 的请求用它直到过期；Codex 本身不登录这个账号，因为 Codex 会续期它",
     "magpie never renews this sign-in, so another computer signed in to it stays signed in. Once its access token expires, import it again.": "magpie 从不续期这个登录，所以同账号登录的其他电脑不会被登出。访问令牌过期后，请重新导入。",
     "Each account is kept with the file's access token and never renewed, so the tool it came from stays signed in. Once that token expires, import it again.": "每个账号只保存文件里的访问令牌，从不续期，所以文件来源的工具保持登录。令牌过期后请重新导入。",
@@ -4494,11 +4501,14 @@ const I18N = {
     "1 provider": "1 个提供商",
     "{n} providers": "{n} 个提供商",
     "Every {n} minutes while magpie runs": "magpie 运行时每 {n} 分钟同步一次",
+    "Every hour while magpie runs": "magpie 运行时每小时同步一次",
+    "Every {n} hours while magpie runs": "magpie 运行时每 {n} 小时同步一次",
     "Off: only Sync now syncs": "已关闭，仅在点「立即同步」时同步",
     "3 min": "3 分钟",
     "15 min": "15 分钟",
     "30 min": "30 分钟",
     "1 hour": "1 小时",
+    "12 hours": "12 小时",
     "Restore from the server": "从服务器恢复",
     "This computer's setup becomes the one on the server. What is here now is kept first, to undo.": "用服务器上的配置覆盖本机，覆盖前先备份当前配置，可撤销。",
     "Restore…": "恢复…",
@@ -4540,9 +4550,9 @@ const I18N = {
     "usage": "用量",
     "sign-ins": "登录信息",
     "Sign-ins: subscription accounts and plugin sign-ins": "登录信息：订阅账号和插件的登录",
-    "Agents' own settings: Claude Code, Codex and Pi": "agent 自己的设置：Claude Code、Codex 和 Pi",
+    "Agents' own settings: Claude Code, Codex, Pi and omp": "agent 自己的设置：Claude Code、Codex、Pi 和 omp",
     "Without keys, sign-ins, models or magpie's own entries. Nothing here is taken out, and a file is copied aside before it changes.": "不含密钥、登录信息、模型和 magpie 自己的条目。这里已有的不会被删掉，文件改动前会先另存一份。",
-    "With the agents' own settings: Claude Code, Codex and Pi": "包含 agent 自己的设置：Claude Code、Codex 和 Pi",
+    "With the agents' own settings: Claude Code, Codex, Pi and omp": "包含 agent 自己的设置：Claude Code、Codex、Pi 和 omp",
     "Bring in the agents' own settings too, when the file has them": "同时导入 agent 自己的设置（文件里有时）",
     "Agents' settings put in: {names}. The files as they were are in {path}": "已写入 agent 设置：{names}。原来的文件在 {path}",
     "Agents' settings put in: {names}": "已写入 agent 设置：{names}",
@@ -5329,6 +5339,7 @@ const I18N = {
     "The `magpie` command is a copy": "终端里的 `magpie` 命令是一份拷贝",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup of {time}. A change made after that may be missing; the damaged file is kept beside it.": "{file} 已损坏（多半是电脑在写入途中停机），magpie 已从 {time} 的备份恢复。之后的改动可能缺失；损坏的文件保留在旁边。",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup. A change made after that may be missing; the damaged file is kept beside it.": "{file} 已损坏（多半是电脑在写入途中停机），magpie 已从备份恢复。之后的改动可能缺失；损坏的文件保留在旁边。",
+    "magpie's folder {dir} is on {fs}, a network filesystem, so the databases magpie keeps there can be corrupted. Keep it on a local disk or block storage (a cloud disk, a ReadWriteOnce volume).": "magpie 的文件夹 {dir} 在 {fs} 上，这是网络文件系统，magpie 存在里面的数据库可能损坏。请放到本地磁盘或块存储（云硬盘、ReadWriteOnce 卷）上。",
     "The `magpie` command at {path} is a copied file, not the installer's link to the app: it won't follow the app's updates, and an old copy can break what a new one fixed. Re-run the installer, or link it by hand.": "`magpie` 命令（{path}）是拷贝的文件，不是安装脚本建立的应用链接：不会随应用更新，旧拷贝可能使新版的修复失效。请重新运行安装脚本，或手动建立链接。",
     "Update button": "更新按钮",
     "Shows in the header when a newer magpie is out": "magpie 有新版本时显示在顶栏",
@@ -5379,6 +5390,7 @@ const I18N = {
     "Daily": "每日版",
     // a window's word, not the update channel's (winWord)
     "window: Daily": "每日",
+    "window: issuer": "签发密钥",
     "Up to date on Daily": "每日版已是最新",
     "Newer than {c}'s {d}; it updates once {c} passes it": "比{c}的 {d} 新，{c}超过它后才会更新",
     "{v} is out on Every version": "尝鲜版已有 {v}",
@@ -6859,6 +6871,10 @@ const I18N = {
     "Unavailable": "不可用",
   },
   "zh-TW": {
+    // a Take over of a project's own skill turned down (library.TakeOverRefused)
+    "{name} is a link: magpie takes over only a folder, and leaves a link as it is": "{name} 是一個連結：magpie 只接管資料夾，連結保持不動",
+    "The library has another skill called {name}: nothing is taken over, so neither is lost. Rename the project's folder, then take it over": "資源庫裡已經有另一個叫 {name} 的技能：這次沒有接管，兩邊都不會遺失。把專案裡的資料夾改個名，再接管",
+    "{name} is in the project's git, so the repository gives it to everyone who clones it: magpie leaves it as the project's own": "{name} 在專案的 git 裡，複製這個儲存庫的人都會拿到它：magpie 讓它繼續作為專案自帶",
     // what the user does with magpie (usefor.js)
     "Your data is yours, not tied to an agent": "資料歸你，不綁定 agent",
     "Memory, conversations, instructions, MCP and Skills stay with you. A preference you told Claude Code is still known in Codex.": "記憶、對話紀錄、指令、MCP、Skills 都在你手裡。在 Claude Code 裡說過的偏好，換 Codex 也記得。",
@@ -10555,6 +10571,9 @@ const I18N = {
     "Access token only": "僅用存取權杖",
     "Use in Pi": "用於 Pi",
     "Pi signs in to this account and renews it itself; Codex isn't switched to it meanwhile": "Pi 登入這個帳號並自行續期；期間 Codex 不會切換到它",
+    "When Pi's ChatGPT account runs low, magpie signs Pi in to the next eligible account with room (skipping the one Codex holds). Takes effect on Pi's next turn.": "當 Pi 所用的 ChatGPT 帳號額度不足時，magpie 會自動將 Pi 切換到下一個有額度的可用帳號（跳過 Codex 正在使用的帳號）。下一輪對話自動生效。",
+    "Pi candidate pool": "Pi 候選帳號池",
+    "All available": "全部可用",
     "Kept access token only: requests through magpie use it until it expires; Codex itself isn't signed in to it, as Codex would renew it": "僅用存取權杖：經 magpie 的請求用它直到過期；Codex 本身不登入這個帳號，因為 Codex 會續期它",
     "magpie never renews this sign-in, so another computer signed in to it stays signed in. Once its access token expires, import it again.": "magpie 從不續期這個登入，所以同帳號登入的其他電腦不會被登出。存取權杖過期後，請重新匯入。",
     "Each account is kept with the file's access token and never renewed, so the tool it came from stays signed in. Once that token expires, import it again.": "每個帳號只保存檔案裡的存取權杖，從不續期，所以檔案來源的工具保持登入。權杖過期後請重新匯入。",
@@ -11325,11 +11344,14 @@ const I18N = {
     "1 provider": "1 個供應商",
     "{n} providers": "{n} 個供應商",
     "Every {n} minutes while magpie runs": "magpie 執行時每 {n} 分鐘同步一次",
+    "Every hour while magpie runs": "magpie 執行時每小時同步一次",
+    "Every {n} hours while magpie runs": "magpie 執行時每 {n} 小時同步一次",
     "Off: only Sync now syncs": "已關閉，僅在點「立即同步」時同步",
     "3 min": "3 分鐘",
     "15 min": "15 分鐘",
     "30 min": "30 分鐘",
     "1 hour": "1 小時",
+    "12 hours": "12 小時",
     "Restore from the server": "從伺服器恢復",
     "This computer's setup becomes the one on the server. What is here now is kept first, to undo.": "用伺服器上的設定覆蓋本機，覆蓋前先備份目前設定，可復原。",
     "Restore…": "恢復…",
@@ -11372,9 +11394,9 @@ const I18N = {
     "usage": "用量",
     "sign-ins": "登入資訊",
     "Sign-ins: subscription accounts and plugin sign-ins": "登入資訊：訂閱帳號和外掛的登入",
-    "Agents' own settings: Claude Code, Codex and Pi": "agent 自己的設定：Claude Code、Codex 和 Pi",
+    "Agents' own settings: Claude Code, Codex, Pi and omp": "agent 自己的設定：Claude Code、Codex、Pi 和 omp",
     "Without keys, sign-ins, models or magpie's own entries. Nothing here is taken out, and a file is copied aside before it changes.": "不含金鑰、登入資訊、模型和 magpie 自己的項目。這裡已有的不會被刪掉，檔案變更前會先另存一份。",
-    "With the agents' own settings: Claude Code, Codex and Pi": "包含 agent 自己的設定：Claude Code、Codex 和 Pi",
+    "With the agents' own settings: Claude Code, Codex, Pi and omp": "包含 agent 自己的設定：Claude Code、Codex、Pi 和 omp",
     "Bring in the agents' own settings too, when the file has them": "同時匯入 agent 自己的設定（檔案裡有時）",
     "Agents' settings put in: {names}. The files as they were are in {path}": "已寫入 agent 設定：{names}。原來的檔案在 {path}",
     "Agents' settings put in: {names}": "已寫入 agent 設定：{names}",
@@ -12158,6 +12180,7 @@ const I18N = {
     "The `magpie` command is a copy": "終端機裡的 `magpie` 命令是一份複製",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup of {time}. A change made after that may be missing; the damaged file is kept beside it.": "{file} 已損壞（多半是電腦在寫入途中停機），magpie 已從 {time} 的備份還原。之後的變更可能缺失；損壞的檔案保留在旁邊。",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup. A change made after that may be missing; the damaged file is kept beside it.": "{file} 已損壞（多半是電腦在寫入途中停機），magpie 已從備份還原。之後的變更可能缺失；損壞的檔案保留在旁邊。",
+    "magpie's folder {dir} is on {fs}, a network filesystem, so the databases magpie keeps there can be corrupted. Keep it on a local disk or block storage (a cloud disk, a ReadWriteOnce volume).": "magpie 的目錄 {dir} 在 {fs} 上，這是網路檔案系統，magpie 存在裡面的資料庫可能損壞。請放到本機磁碟或區塊儲存（雲端硬碟、ReadWriteOnce 磁碟區）上。",
     "The `magpie` command at {path} is a copied file, not the installer's link to the app: it won't follow the app's updates, and an old copy can break what a new one fixed. Re-run the installer, or link it by hand.": "`magpie` 命令（{path}）是複製的檔案，不是安裝指令碼建立的應用連結：不會隨應用更新，舊複製可能使新版的修復失效。請重新執行安裝指令碼，或手動建立連結。",
     "Update button": "更新按鈕",
     "Shows in the header when a newer magpie is out": "magpie 有新版本時顯示在頂欄",
@@ -12208,6 +12231,7 @@ const I18N = {
     "Daily": "每日版",
     // a window's word, not the update channel's (winWord)
     "window: Daily": "每日",
+    "window: issuer": "簽發金鑰",
     "Up to date on Daily": "每日版已是最新",
     "Newer than {c}'s {d}; it updates once {c} passes it": "比{c}的 {d} 新，{c}超過它後才會更新",
     "{v} is out on Every version": "搶先版已有 {v}",
@@ -13698,6 +13722,10 @@ const I18N = {
     "Unavailable": "無法使用",
   },
   ja: {
+    // a Take over of a project's own skill turned down (library.TakeOverRefused)
+    "{name} is a link: magpie takes over only a folder, and leaves a link as it is": "{name} はリンクです。magpie が引き継ぐのはフォルダーだけで、リンクはそのままにします",
+    "The library has another skill called {name}: nothing is taken over, so neither is lost. Rename the project's folder, then take it over": "ライブラリには {name} という別のスキルがすでにあります。引き継がなかったので、どちらも失われません。プロジェクトのフォルダー名を変えてから引き継いでください",
+    "{name} is in the project's git, so the repository gives it to everyone who clones it: magpie leaves it as the project's own": "{name} はプロジェクトの git に入っていて、リポジトリをクローンした人全員に届きます。magpie はプロジェクト自身のもののままにします",
     // what the user does with magpie (usefor.js)
     "Your data is yours, not tied to an agent": "データはあなたのもの、agent に縛られない",
     "Memory, conversations, instructions, MCP and Skills stay with you. A preference you told Claude Code is still known in Codex.": "メモリ、会話履歴、指示、MCP、Skills はすべて手元に。Claude Code で伝えた好みは Codex でも覚えています。",
@@ -17366,6 +17394,9 @@ const I18N = {
     "Access token only": "アクセストークンのみ",
     "Use in Pi": "Pi で使う",
     "Pi signs in to this account and renews it itself; Codex isn't switched to it meanwhile": "Pi がこのアカウントにサインインし、自分で更新します。その間 Codex はこのアカウントに切り替えません",
+    "When Pi's ChatGPT account runs low, magpie signs Pi in to the next eligible account with room (skipping the one Codex holds). Takes effect on Pi's next turn.": "Pi が使っている ChatGPT アカウントの残量が少なくなると、magpie が空きのある次の対象アカウントへ自動切替します（Codex が使用中のアカウントは除外）。次のターンから有効になります。",
+    "Pi candidate pool": "Pi 候補アカウント",
+    "All available": "利用可能なすべて",
     "Kept access token only: requests through magpie use it until it expires; Codex itself isn't signed in to it, as Codex would renew it": "アクセストークンのみ：magpie 経由のリクエストは期限まで使います。Codex 自体はこのアカウントにサインインしません（Codex が更新してしまうため）",
     "magpie never renews this sign-in, so another computer signed in to it stays signed in. Once its access token expires, import it again.": "magpie はこのサインインを更新しないので、同じアカウントにサインインしている別のコンピューターはサインインしたままです。アクセストークンが期限切れになったら、再インポートしてください。",
     "Each account is kept with the file's access token and never renewed, so the tool it came from stays signed in. Once that token expires, import it again.": "各アカウントはファイルのアクセストークンのまま保存され、更新されません。ファイルの元のツールはサインインしたままです。トークンが期限切れになったら再インポートしてください。",
@@ -18158,11 +18189,14 @@ const I18N = {
     "1 provider": "プロバイダ 1 件",
     "{n} providers": "プロバイダ {n} 件",
     "Every {n} minutes while magpie runs": "magpie の実行中、{n} 分ごとに同期",
+    "Every hour while magpie runs": "magpie の実行中、1 時間ごとに同期",
+    "Every {n} hours while magpie runs": "magpie の実行中、{n} 時間ごとに同期",
     "Off: only Sync now syncs": "オフ：「今すぐ同期」を押したときだけ同期",
     "3 min": "3 分",
     "15 min": "15 分",
     "30 min": "30 分",
     "1 hour": "1 時間",
+    "12 hours": "12 時間",
     "Restore from the server": "サーバーから復元",
     "This computer's setup becomes the one on the server. What is here now is kept first, to undo.": "このコンピューターの設定をサーバーのものにします。今の設定は先に保存され、取り消せます。",
     "Restore…": "復元…",
@@ -18205,9 +18239,9 @@ const I18N = {
     "usage": "使用量",
     "sign-ins": "サインイン",
     "Sign-ins: subscription accounts and plugin sign-ins": "サインイン：サブスクリプションのアカウントとプラグインのサインイン",
-    "Agents' own settings: Claude Code, Codex and Pi": "エージェント自身の設定：Claude Code、Codex、Pi",
+    "Agents' own settings: Claude Code, Codex, Pi and omp": "エージェント自身の設定：Claude Code、Codex、Pi、omp",
     "Without keys, sign-ins, models or magpie's own entries. Nothing here is taken out, and a file is copied aside before it changes.": "キー、サインイン、モデル、magpie 自身の項目は含みません。ここにある項目は消されず、ファイルは変更前に別に保存されます。",
-    "With the agents' own settings: Claude Code, Codex and Pi": "エージェント自身の設定を含める：Claude Code、Codex、Pi",
+    "With the agents' own settings: Claude Code, Codex, Pi and omp": "エージェント自身の設定を含める：Claude Code、Codex、Pi、omp",
     "Bring in the agents' own settings too, when the file has them": "エージェント自身の設定も取り込む（ファイルにある場合）",
     "Agents' settings put in: {names}. The files as they were are in {path}": "エージェントの設定を書き込みました：{names}。元のファイルは {path} にあります",
     "Agents' settings put in: {names}": "エージェントの設定を書き込みました：{names}",
@@ -18991,6 +19025,7 @@ const I18N = {
     "The `magpie` command is a copy": "`magpie` コマンドはコピーです",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup of {time}. A change made after that may be missing; the damaged file is kept beside it.": "{file} が破損していました（書き込み中にコンピューターが停止した可能性があります）。magpie は {time} のバックアップから復元しました。それ以降の変更は失われている可能性があります。破損したファイルはそのそばに残してあります。",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup. A change made after that may be missing; the damaged file is kept beside it.": "{file} が破損していました（書き込み中にコンピューターが停止した可能性があります）。magpie はバックアップから復元しました。それ以降の変更は失われている可能性があります。破損したファイルはそのそばに残してあります。",
+    "magpie's folder {dir} is on {fs}, a network filesystem, so the databases magpie keeps there can be corrupted. Keep it on a local disk or block storage (a cloud disk, a ReadWriteOnce volume).": "magpie のフォルダー {dir} は {fs}（ネットワークファイルシステム）上にあるため、magpie がそこに保存するデータベースが破損する可能性があります。ローカルディスクかブロックストレージ（クラウドディスク、ReadWriteOnce ボリューム）に置いてください。",
     "The `magpie` command at {path} is a copied file, not the installer's link to the app: it won't follow the app's updates, and an old copy can break what a new one fixed. Re-run the installer, or link it by hand.": "{path} にある `magpie` コマンドはコピーされたファイルで、インストーラーが作成したアプリへのリンクではありません。アプリのアップデートに追従せず、古いコピーは新しいバージョンで修正された内容を壊すことがあります。インストーラーを再実行するか、手動でリンクを作成してください。",
     "Update button": "アップデートボタン",
     "Shows in the header when a newer magpie is out": "新しい magpie が出たときにヘッダーに表示します",
@@ -19041,6 +19076,7 @@ const I18N = {
     "Daily": "デイリー版",
     // a window's word, not the update channel's (winWord)
     "window: Daily": "日次",
+    "window: issuer": "発行元キー",
     "Up to date on Daily": "デイリー版では最新です",
     "Newer than {c}'s {d}; it updates once {c} passes it": "{c}の {d} より新しいため、{c}が追い越すまで更新されません",
     "{v} is out on Every version": "先行版では {v} が出ています",
@@ -20539,6 +20575,10 @@ const I18N = {
     "Unavailable": "利用不可",
   },
   de: {
+    // a Take over of a project's own skill turned down (library.TakeOverRefused)
+    "{name} is a link: magpie takes over only a folder, and leaves a link as it is": "{name} ist ein Link: magpie übernimmt nur Ordner und lässt einen Link, wie er ist",
+    "The library has another skill called {name}: nothing is taken over, so neither is lost. Rename the project's folder, then take it over": "Die Bibliothek hat schon einen anderen Skill namens {name}: Nichts wurde übernommen, also geht keiner verloren. Benenne den Ordner im Projekt um und übernimm ihn dann",
+    "{name} is in the project's git, so the repository gives it to everyone who clones it: magpie leaves it as the project's own": "{name} ist im Git des Projekts, das Repository gibt ihn also allen, die es klonen: magpie lässt ihn als Eigenen des Projekts",
     // what the user does with magpie (usefor.js)
     "Your data is yours, not tied to an agent": "Deine Daten gehören dir, an keinen Agent gebunden",
     "Memory, conversations, instructions, MCP and Skills stay with you. A preference you told Claude Code is still known in Codex.": "Gedächtnis, Gespräche, Anweisungen, MCP und Skills bleiben bei dir. Was du Claude Code einmal gesagt hast, weiß auch Codex.",
@@ -24224,6 +24264,9 @@ const I18N = {
     "Access token only": "Nur Zugriffstoken",
     "Use in Pi": "In Pi nutzen",
     "Pi signs in to this account and renews it itself; Codex isn't switched to it meanwhile": "Pi meldet sich mit diesem Konto an und erneuert es selbst; Codex wird solange nicht darauf umgestellt",
+    "When Pi's ChatGPT account runs low, magpie signs Pi in to the next eligible account with room (skipping the one Codex holds). Takes effect on Pi's next turn.": "Wenn das ChatGPT-Konto von Pi knapp wird, meldet magpie Pi automatisch am nächsten geeigneten Konto mit freiem Kontingent an (das von Codex genutzte Konto wird übersprungen). Wirkt ab dem nächsten Zug in Pi.",
+    "Pi candidate pool": "Pi-Kandidatenpool",
+    "All available": "Alle verfügbaren",
     "Kept access token only: requests through magpie use it until it expires; Codex itself isn't signed in to it, as Codex would renew it": "Nur Zugriffstoken: Anfragen über magpie nutzen es, bis es abläuft; Codex selbst wird nicht damit angemeldet, da Codex es erneuern würde",
     "magpie never renews this sign-in, so another computer signed in to it stays signed in. Once its access token expires, import it again.": "magpie erneuert diese Anmeldung nie, sodass ein anderer Computer, der damit angemeldet ist, angemeldet bleibt. Wenn das Zugriffstoken abläuft, importiere es erneut.",
     "Each account is kept with the file's access token and never renewed, so the tool it came from stays signed in. Once that token expires, import it again.": "Jedes Konto wird mit dem Zugriffstoken der Datei behalten und nie erneuert, sodass das Tool, aus dem es stammt, angemeldet bleibt. Wenn das Token abläuft, importiere es erneut.",
@@ -25016,11 +25059,14 @@ const I18N = {
     "1 provider": "1 Anbieter",
     "{n} providers": "{n} Anbieter",
     "Every {n} minutes while magpie runs": "Alle {n} Minuten, solange magpie läuft",
+    "Every hour while magpie runs": "Jede Stunde, solange magpie läuft",
+    "Every {n} hours while magpie runs": "Alle {n} Stunden, solange magpie läuft",
     "Off: only Sync now syncs": "Aus: nur „Jetzt synchronisieren“ synchronisiert",
     "3 min": "3 Min.",
     "15 min": "15 Min.",
     "30 min": "30 Min.",
     "1 hour": "1 Stunde",
+    "12 hours": "12 Stunden",
     "Restore from the server": "Vom Server wiederherstellen",
     "This computer's setup becomes the one on the server. What is here now is kept first, to undo.": "Die Einrichtung dieses Computers wird die auf dem Server. Was jetzt hier ist, wird vorher gesichert und lässt sich zurückholen.",
     "Restore…": "Wiederherstellen…",
@@ -25063,9 +25109,9 @@ const I18N = {
     "usage": "Nutzung",
     "sign-ins": "Anmeldungen",
     "Sign-ins: subscription accounts and plugin sign-ins": "Anmeldungen: Abo-Konten und Plugin-Anmeldungen",
-    "Agents' own settings: Claude Code, Codex and Pi": "Eigene Einstellungen der Agenten: Claude Code, Codex und Pi",
+    "Agents' own settings: Claude Code, Codex, Pi and omp": "Eigene Einstellungen der Agenten: Claude Code, Codex, Pi und omp",
     "Without keys, sign-ins, models or magpie's own entries. Nothing here is taken out, and a file is copied aside before it changes.": "Ohne Schlüssel, Anmeldungen, Modelle oder magpies eigene Einträge. Hier wird nichts entfernt, und eine Datei wird vor jeder Änderung beiseitegelegt.",
-    "With the agents' own settings: Claude Code, Codex and Pi": "Mit den eigenen Einstellungen der Agenten: Claude Code, Codex und Pi",
+    "With the agents' own settings: Claude Code, Codex, Pi and omp": "Mit den eigenen Einstellungen der Agenten: Claude Code, Codex, Pi und omp",
     "Bring in the agents' own settings too, when the file has them": "Auch die eigenen Einstellungen der Agenten übernehmen, wenn die Datei sie enthält",
     "Agents' settings put in: {names}. The files as they were are in {path}": "Einstellungen der Agenten übernommen: {names}. Die Dateien wie zuvor liegen in {path}",
     "Agents' settings put in: {names}": "Einstellungen der Agenten übernommen: {names}",
@@ -25849,6 +25895,7 @@ const I18N = {
     "The `magpie` command is a copy": "Der Befehl `magpie` ist eine Kopie",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup of {time}. A change made after that may be missing; the damaged file is kept beside it.": "{file} war beschädigt (der Computer ist wohl mitten im Schreiben ausgefallen), daher hat magpie die Datei aus ihrer Sicherung vom {time} wiederhergestellt. Spätere Änderungen fehlen eventuell; die beschädigte Datei liegt daneben.",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup. A change made after that may be missing; the damaged file is kept beside it.": "{file} war beschädigt (der Computer ist wohl mitten im Schreiben ausgefallen), daher hat magpie die Datei aus ihrer Sicherung wiederhergestellt. Spätere Änderungen fehlen eventuell; die beschädigte Datei liegt daneben.",
+    "magpie's folder {dir} is on {fs}, a network filesystem, so the databases magpie keeps there can be corrupted. Keep it on a local disk or block storage (a cloud disk, a ReadWriteOnce volume).": "magpies Ordner {dir} liegt auf {fs}, einem Netzwerkdateisystem, daher können die Datenbanken, die magpie dort speichert, beschädigt werden. Lege ihn auf eine lokale Festplatte oder Blockspeicher (eine Cloud-Disk, ein ReadWriteOnce-Volume).",
     "The `magpie` command at {path} is a copied file, not the installer's link to the app: it won't follow the app's updates, and an old copy can break what a new one fixed. Re-run the installer, or link it by hand.": "Der Befehl `magpie` unter {path} ist eine kopierte Datei, nicht die Verknüpfung des Installers zur App: Er folgt den Updates der App nicht, und eine alte Kopie kann kaputt machen, was eine neue behoben hat. Führen Sie den Installer erneut aus oder verknüpfen Sie ihn von Hand.",
     "Update button": "Update-Button",
     "Shows in the header when a newer magpie is out": "Erscheint in der Kopfzeile, wenn eine neuere magpie-Version verfügbar ist",
@@ -25899,6 +25946,7 @@ const I18N = {
     "Daily": "Täglich",
     // a window's word, not the update channel's (winWord)
     "window: Daily": "Täglich",
+    "window: issuer": "Aussteller",
     "Up to date on Daily": "Aktuell auf Täglich",
     "Newer than {c}'s {d}; it updates once {c} passes it": "Neuer als {d} auf {c}; Updates kommen, sobald {c} diese Version überholt",
     "{v} is out on Every version": "Unter Jede Version ist {v} erschienen",
@@ -27380,6 +27428,10 @@ const I18N = {
     "Unavailable": "Nicht verfügbar",
   },
   ko: {
+    // a Take over of a project's own skill turned down (library.TakeOverRefused)
+    "{name} is a link: magpie takes over only a folder, and leaves a link as it is": "{name} 항목은 링크예요. magpie는 폴더만 넘겨받고 링크는 그대로 둬요",
+    "The library has another skill called {name}: nothing is taken over, so neither is lost. Rename the project's folder, then take it over": "라이브러리에 {name}(이)라는 다른 스킬이 이미 있어요. 넘겨받지 않았으니 어느 쪽도 잃지 않아요. 프로젝트의 폴더 이름을 바꾼 뒤 넘겨받으세요",
+    "{name} is in the project's git, so the repository gives it to everyone who clones it: magpie leaves it as the project's own": "{name} 항목은 프로젝트의 git에 있어서 저장소를 복제하는 모든 사람이 받아요. magpie는 프로젝트 자체 항목으로 그대로 둬요",
     // what the user does with magpie (usefor.js)
     "Your data is yours, not tied to an agent": "데이터는 내 것, agent에 묶이지 않게",
     "Memory, conversations, instructions, MCP and Skills stay with you. A preference you told Claude Code is still known in Codex.": "메모리, 대화 기록, 지침, MCP, Skills가 모두 내 손에. Claude Code에서 말한 취향을 Codex도 기억합니다.",
@@ -31064,6 +31116,9 @@ const I18N = {
     "Access token only": "액세스 토큰만",
     "Use in Pi": "Pi에서 사용",
     "Pi signs in to this account and renews it itself; Codex isn't switched to it meanwhile": "Pi가 이 계정으로 로그인하고 직접 갱신해요. 그동안 Codex는 이 계정으로 전환하지 않아요",
+    "When Pi's ChatGPT account runs low, magpie signs Pi in to the next eligible account with room (skipping the one Codex holds). Takes effect on Pi's next turn.": "Pi가 사용 중인 ChatGPT 계정의 한도가 부족해지면 magpie가 여유 있는 다음 대상 계정으로 자동 전환해요(Codex가 사용 중인 계정은 제외). Pi의 다음 턴부터 적용돼요.",
+    "Pi candidate pool": "Pi 후보 계정 풀",
+    "All available": "사용 가능한 전체",
     "Kept access token only: requests through magpie use it until it expires; Codex itself isn't signed in to it, as Codex would renew it": "액세스 토큰만 보관했어요. magpie를 거치는 request는 토큰이 만료될 때까지 이 토큰을 써요. Codex가 토큰을 갱신해 버리므로 Codex 자체는 이 계정으로 로그인하지 않아요",
     "magpie never renews this sign-in, so another computer signed in to it stays signed in. Once its access token expires, import it again.": "magpie는 이 로그인을 갱신하지 않으므로 같은 로그인을 쓰는 다른 컴퓨터는 로그인 상태가 유지돼요. 액세스 토큰이 만료되면 다시 가져와 주세요.",
     "Each account is kept with the file's access token and never renewed, so the tool it came from stays signed in. Once that token expires, import it again.": "각 계정은 파일의 액세스 토큰으로 보관하고 갱신하지 않으므로, 계정을 가져온 원래 프로그램은 로그인 상태가 유지돼요. 토큰이 만료되면 다시 가져와 주세요.",
@@ -31856,11 +31911,14 @@ const I18N = {
     "1 provider": "provider 1개",
     "{n} providers": "provider {n}개",
     "Every {n} minutes while magpie runs": "magpie 실행 중 {n}분마다",
+    "Every hour while magpie runs": "magpie 실행 중 1시간마다",
+    "Every {n} hours while magpie runs": "magpie 실행 중 {n}시간마다",
     "Off: only Sync now syncs": "끔: 지금 동기화 버튼으로만 동기화해요",
     "3 min": "3분",
     "15 min": "15분",
     "30 min": "30분",
     "1 hour": "1시간",
+    "12 hours": "12시간",
     "Restore from the server": "서버에서 복원",
     "This computer's setup becomes the one on the server. What is here now is kept first, to undo.": "이 컴퓨터의 설정을 서버의 설정으로 바꿔요. 되돌릴 수 있도록 지금 상태를 먼저 보관해요.",
     "Restore…": "복원…",
@@ -31903,9 +31961,9 @@ const I18N = {
     "usage": "사용량",
     "sign-ins": "로그인 정보",
     "Sign-ins: subscription accounts and plugin sign-ins": "로그인 정보: 구독 계정과 플러그인 로그인",
-    "Agents' own settings: Claude Code, Codex and Pi": "에이전트 자체 설정: Claude Code, Codex, Pi",
+    "Agents' own settings: Claude Code, Codex, Pi and omp": "에이전트 자체 설정: Claude Code, Codex, Pi, omp",
     "Without keys, sign-ins, models or magpie's own entries. Nothing here is taken out, and a file is copied aside before it changes.": "키, 로그인 정보, 모델, magpie 자체 항목은 빼요. 이 컴퓨터에 있는 내용은 지우지 않고, 파일을 바꾸기 전에 사본을 따로 둬요.",
-    "With the agents' own settings: Claude Code, Codex and Pi": "에이전트 자체 설정 포함: Claude Code, Codex, Pi",
+    "With the agents' own settings: Claude Code, Codex, Pi and omp": "에이전트 자체 설정 포함: Claude Code, Codex, Pi, omp",
     "Bring in the agents' own settings too, when the file has them": "파일에 있으면 에이전트 자체 설정도 가져오기",
     "Agents' settings put in: {names}. The files as they were are in {path}": "에이전트 설정을 적용했어요: {names}. 원래 파일 위치: {path}",
     "Agents' settings put in: {names}": "에이전트 설정을 적용했어요: {names}",
@@ -32695,6 +32753,7 @@ const I18N = {
     "The `magpie` command is a copy": "`magpie` 명령이 복사본이에요",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup of {time}. A change made after that may be missing; the damaged file is kept beside it.": "{file} 파일이 손상되어(쓰는 도중 컴퓨터가 멈춘 것으로 보여요) magpie가 {time} 백업에서 복원했어요. 그 뒤에 바꾼 내용은 빠졌을 수 있어요. 손상된 파일은 같은 위치에 남겨 뒀어요.",
     "{file} was damaged (the computer likely stopped mid-write), so magpie restored it from its backup. A change made after that may be missing; the damaged file is kept beside it.": "{file} 파일이 손상되어(쓰는 도중 컴퓨터가 멈춘 것으로 보여요) magpie가 백업에서 복원했어요. 그 뒤에 바꾼 내용은 빠졌을 수 있어요. 손상된 파일은 같은 위치에 남겨 뒀어요.",
+    "magpie's folder {dir} is on {fs}, a network filesystem, so the databases magpie keeps there can be corrupted. Keep it on a local disk or block storage (a cloud disk, a ReadWriteOnce volume).": "magpie 폴더 {dir}이(가) 네트워크 파일 시스템인 {fs}에 있어서 magpie가 거기에 저장하는 데이터베이스가 손상될 수 있어요. 로컬 디스크나 블록 스토리지(클라우드 디스크, ReadWriteOnce 볼륨)에 두세요.",
     "The `magpie` command at {path} is a copied file, not the installer's link to the app: it won't follow the app's updates, and an old copy can break what a new one fixed. Re-run the installer, or link it by hand.": "{path}에 있는 `magpie` 명령은 설치 프로그램이 만든 앱 링크가 아니라 복사된 파일이에요. 앱이 업데이트돼도 따라가지 않고, 오래된 복사본이 새 버전에서 고친 부분을 다시 망가뜨릴 수 있어요. 설치 프로그램을 다시 실행하거나 직접 링크해 주세요.",
     "Update button": "업데이트 버튼",
     "Shows in the header when a newer magpie is out": "새 magpie가 나오면 헤더에 표시돼요",
@@ -32744,6 +32803,7 @@ const I18N = {
     "Up to date on Stable": "안정 채널 최신 버전",
     "Daily": "일간",
     "window: Daily": "일간",
+    "window: issuer": "발급 키",
     "Up to date on Daily": "일간 채널 최신 버전",
     "Newer than {c}'s {d}; it updates once {c} passes it": "{c} 채널의 {d}보다 새 버전이에요. {c} 채널이 이 버전을 넘어서면 업데이트돼요",
     "{v} is out on Every version": "모든 버전 채널에 {v} 버전이 나왔어요",
@@ -34462,16 +34522,17 @@ function t(s, vars) {
 // winWord is a window's name in the reader's language. A word with a
 // window's sense of its own is kept as "window: <word>": "Daily" is a
 // day's allowance (每日), not the update channel (每日版, Axel Burks on
-// Discord).
+// Discord), and "issuer" is a Remote magpie key's issuer-limit tag (#10969).
+// Tail parts after " · " look up only "window: <part>", so model or pool
+// names that happen to match general UI words stay untouched.
 function winWord(s) {
   const dict = I18N[locale];
   if (dict && ("window: " + s) in dict) return dict["window: " + s];
   if (dict && s in dict) return dict[s];
-  const sep = typeof s === "string" ? s.indexOf(" · ") : -1;
-  if (sep > 0) {
-    const head = s.slice(0, sep);
-    const th = dict?.["window: " + head] ?? dict?.[head];
-    if (th != null) return th + s.slice(sep);
+  if (typeof s === "string" && s.includes(" · ")) {
+    const parts = s.split(" · ");
+    const out = parts.map((p, i) => (i === 0 ? dict?.["window: " + p] ?? dict?.[p] : dict?.["window: " + p]) ?? p);
+    if (out.some((p, i) => p !== parts[i])) return out.join(" · ");
   }
   return t(s);
 }
