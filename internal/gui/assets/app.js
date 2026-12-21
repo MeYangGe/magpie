@@ -2666,7 +2666,13 @@ function cliTag(a) {
   if (c.version) {
     // beside its desktop app's version, the CLI's says it is the CLI's
     const v = el("span", "ag-ver", c.app ? t("CLI {v}", { v: c.version }) : c.version);
-    v.title = !c.via ? t("{agent} {v} · magpie can't tell how it was installed — update it the way you installed it", { agent: a.name, v: c.version })
+    // the copy magpie downloaded for its own runs (#7584): magpie keeps it
+    // current, except past releases that don't load its tap (#9445), so
+    // an older version than Claude Code's newest says why (wallance)
+    v.title = c.managed ? (c.heldBack
+        ? t("{agent} {v}, which magpie downloaded for its own runs. It stays at {v}: with newer releases, up to {held}, the Claude subscription's replies would arrive only once finished, not as they are written", { agent: a.name, v: c.version, held: c.heldBack })
+        : t("{agent} {v}, which magpie downloaded for its own runs and keeps current", { agent: a.name, v: c.version }))
+      : !c.via ? t("{agent} {v} · magpie can't tell how it was installed — update it the way you installed it", { agent: a.name, v: c.version })
       : c.update ? t("{agent} {v} is installed · {latest} is out", { agent: a.name, v: c.version, latest: c.latest })
       : t("{agent} {v} · up to date", { agent: a.name, v: c.version });
     box.append(v);
@@ -6155,7 +6161,9 @@ async function profileAction(action, name, update, to) {
       let msg = t(data.changed === 1 ? "{name} applied · {n} setting changed" : "{name} applied · {n} settings changed", { name, n: data.changed });
       const lib = data.library;
       if (lib?.missing?.length) msg += " · " + t("skipped, no longer in the Library: {names}", { names: lib.missing.map((m) => m.replace(/^\w+:/, "")).join(", ") });
-      if (lib?.problems?.length) status(msg + " · " + t("some of the Library couldn't be given; see Library"), "err", 6000);
+      // an agent that can't take an item by what it is (unfit) is said on
+      // the item's row in the Library, not as a failure here
+      if (lib?.problems?.some((p) => !p.unfit)) status(msg + " · " + t("some of the Library couldn't be given; see Library"), "err", 6000);
       else status(msg, "ok", lib?.missing?.length ? 6000 : 3500);
     }
     else if (action === "save") status(t(update ? "Updated {name} to the current setup" : "Saved {name}", { name }), "ok");
@@ -6494,10 +6502,11 @@ function renderProviders(quiet) {
     const lapsed = inUse.length > 0 && inUse.every((l) => l.lapsed);
     const sub = el("div", "sub", (p.account ? t(lapsed ? "{user} is signed out" : "signed in as {user}", { user: shownText(p, p.account.user) }) : p.host) + " · " + models), ru = p.remoteUpdate;
     if (ru) sub.append(" · ", Object.assign(el("span", "rup", t(ru.say, ru)), { title: t(ru.tip, ru) }));
-    // an account its vendor disabled, named on the row (restLineOf)
+    // an account its vendor disabled, or OpenAI won't let share its plan,
+    // named on the row (restLineOf)
     for (const [user, rs] of Object.entries(p.accountRests || {})) {
-      const r = rs.find((x) => x.by === "disabled" && !x.notice && restShown(x));
-      if (r) sub.append(" · ", el("span", "acct-off", t("{user} disabled by {vendor}", { user: shownText(p, user), vendor: r.vendor || t("the vendor") })));
+      const r = rs.find((x) => (x.by === "disabled" || x.by === "ineligible") && !x.notice && restShown(x)), u = shownText(p, user);
+      if (r) sub.append(" · ", el("span", "acct-off", r.by === "ineligible" ? t("{user} not eligible for subscription sharing", { user: u }) : t("{user} disabled by {vendor}", { user: u, vendor: r.vendor || t("the vendor") })));
     }
     who.append(name, sub);
     const uses = window.agentModelUses?.(p, lapsed) || el("div", "uses");
@@ -8316,7 +8325,7 @@ function advancedSet(d, p) {
     !!d.proxyMode || Object.values(d.accountProxies || {}).some((x) => x?.mode) || Object.values({ ...d.keyPriceRates, ...(d.endpointPriceRates || p?.endpointPriceRates) }).some((v) => String(v).trim()) ||
     [d.concurrency, d.maxAccounts, d.queueLimit, d.queueWait, d.firstToken, d.maxRPM, d.maxSessions, d.priceRate, d.topUpRate ?? p?.topUpRate, d.contexts, d.outputs, d.compacts].some((v) => String(v ?? "").trim()) ||
     !!d.rateWindows?.length ||
-    !!(d.searches || d.authHeader || d.passUserAgent === false || d.unredacted || d.countFree || d.billing || d.pinUpstream || d.nativeCompaction || d.balanceToken || d.limitRestOff || d.limitRestCap > 0 || d.noQueue || d.retryInPlaceOff || d.retryCount != null || d.retryCodes || d.passCodes || d.noBalanceProbe || d.http1 || d.socket || d.imageFilesOff || d.nativeFetch || d.flex || d.passErrors || p?.streamOff || d.clientCert || d.serverCA || d.serverPin || d.resolve) ||
+    !!(d.searches || d.authHeader || d.passUserAgent === false || d.unredacted || d.countFree || d.billing || d.pinUpstream || d.nativeCompaction || d.balanceToken || d.limitRestOff || d.limitRestCap > 0 || d.noQueue || d.retryInPlaceOff || d.retryCount != null || d.retryCodes || d.passCodes || d.noBalanceProbe || d.http1 || d.socket || d.imageFilesOff || d.nativeFetch || d.flex || d.passErrors || p?.streamOff || p?.streamOnly || d.clientCert || d.serverCA || d.serverPin || d.resolve) ||
     !!d.fallback?.length || !!(p?.balanceToken?.set || p?.maxImages || p?.imageSide || p?.budgets) ||
     !!(p?.accessKey && (p.accessKey.id || p.accessKey.secretSet));
 }
@@ -9333,8 +9342,9 @@ function openModal(content, quiet) {
   d.classList.remove("swap");
   if (!fresh && !quiet) { void d.offsetWidth; d.classList.add("swap"); } // content changed: a soft refresh, not a re-entrance
   frame(content);
-  // a prompt's editor is wider, a provider's grows with the window
-  for (const c of ["wide", "roomy"]) d.classList.toggle(c, content.classList.contains(c));
+  // a prompt's editor is wider, a provider's grows with the window, long
+  // release notes make room for their outline (whatsnew.js wnOutline)
+  for (const c of ["wide", "roomy", "wn-outlined"]) d.classList.toggle(c, content.classList.contains(c));
   // Keep focus through a redraw of an open editor.
   const active = d.contains(document.activeElement) ? document.activeElement : null;
   const focusID = active?.id;
@@ -10753,7 +10763,7 @@ function drawEditor(p, presetID) {
     if (p?.takesListOff) body.listOff = !!draft.listOff;
     if (p) { body.match = draft.match; body.fallback = draft.fallback; body.unlisted = draft.unlisted; Object.assign(body, self.mediaHidden?.(draft)); body.noModels = noneChosen(); body.bestInFamily = bestChosen(); body.freeOnly = freeChosen(); body.modelPrefs = modelPrefsOfDraft(); Object.assign(body, routingOfDraft(p)); }
     body.searches = !!draft.searches && searchable();
-    for (const k of ["libraryMCP", "libraryShared", "connectAgents", "reportAgents", "mediaURL", "mediaAPI", "quotaGroups", "streamOff"]) if (draft[k] != null) body[k] = draft[k];
+    for (const k of ["libraryMCP", "libraryShared", "connectAgents", "reportAgents", "mediaURL", "mediaAPI", "quotaGroups", "streamOff", "streamOnly"]) if (draft[k] != null) body[k] = draft[k];
     body.pinUpstream = !!draft.pinUpstream;
     if (twoKeyHeaders()) body.authHeader = draft.authHeader || "";
     body.unredacted = !!draft.unredacted;
@@ -12892,42 +12902,8 @@ function signInPage(url, id = signing.id) {
   });
 }
 
-async function followSignIn(id) {
-  while (signing?.id === id && signingOpen()) {
-    await new Promise((r) => setTimeout(r, 800));
-    let st;
-    try { st = await api("signin/" + id); } catch (e) {
-      // magpie has no such sign-in any more (its 404 is plain text): it
-      // restarted, or another sign-in to the same subscription took its
-      // place. Asking again would spin forever (Bjing on Discord).
-      if (e.status != 404 || signing?.id != id) continue;
-      signing = { ...signing, state: "failed", error: t("magpie stopped waiting for this sign-in: it restarted, or another sign-in to this subscription took its place. Try again.") };
-      return renderProviders();
-    }
-    if (signing?.id !== id) continue;
-    if (st.state === "waiting" || st.state === "installing") {
-      // the CLI it needed is in: now the vendor's page can open
-      if (signing.state === "installing" && st.state === "waiting" && st.url && !st.opened && !signing.linkOnly) {
-        signInPage(st.url, id);
-      }
-      if (signing.state !== st.state || signing.url !== st.url || signing.code !== st.code || signing.installDone !== st.installDone) {
-        signing = { ...st, ...signingKept(), callbackURL: signing.callbackURL, callbackSubmitting: signing.callbackSubmitting, callbackSubmitted: signing.callbackSubmitted, callbackError: signing.callbackError };
-        renderProviders();
-        copyCodeOnce();
-      }
-      continue;
-    }
-    if (st.state === "done") return signedIn(st);
-    // a failed one keeps its site and way, for Try again
-    signing = st.state === "canceled" ? null : { ...st, ...signingKept() };
-    renderProviders();
-  }
-}
-
-// signingKept: a sign-in's site, way, account and proxy across updates
-function signingKept() {
-  return { site: signing.site, method: signing.method, inputs: signing.inputs, forUser: signing.forUser, picked: signing.picked, askProxy: signing.askProxy, customProxy: signing.customProxy, openError: signing.openError, linkOnly: signing.linkOnly, linkAsked: signing.linkAsked };
-}
+// followSignIn polls a running sign-in until it finishes (signsheets.js).
+const followSignIn = (id) => import("./signsheets.js").then(() => followSignInNow(id), () => {});
 
 // signInProxyOf: the proxy an account's sign-in goes through when none is
 // picked, as the server picks it (#1663): the account's own, else its
