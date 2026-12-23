@@ -22,6 +22,8 @@ null means this view can't run it (not declared, a shared copy, or a capability 
 Who views it: a page opens on this computer, from magpie, and its viewer is its owner; db, assets and sample keep their data in magpie here. A link the user shares on usemagpie.ai shows a copy of the page to anyone with it. There db, user and room work for its visitors: they sign in on the link's page (level "interact", guest: true), and one not signed in only views (level "view", not in the room). Every other capability but permissions resolves null there, so a page that may be shared works without them (show the data the version embeds, or say it is read-only).
 
 Values from db, a model's answer or a file are never markup: set them with textContent, or escape & < > " ' before they join HTML.
+
+Offline bundled libraries (served from magpie, no internet required): /a/_libs/chart.js (Chart / MagpieChart), /a/_libs/grid.js (MagpieGrid), /a/_libs/mermaid.js (mermaid / MagpieMermaid), /a/_libs/marked.js (marked / MagpieMarked), plus /a/_libs/manifest.json (and any extra scripts placed in ~/.magpie/artifacts/_libs/).
 `
 
 var guideCaps = []struct{ name, text string }{
@@ -183,7 +185,7 @@ Codes (on emit, presence, join, and on's and onPeers' onError): invalid_argument
 Declare {"paste": {}}.
   const paste = await claude.use("paste")   // null in a shared copy or outside the viewer
   const {text, image, imageAlt} = await paste.read()   // image is a Blob when present
-Codes: empty (nothing to paste), not_granted, unavailable.`},
+Codes: empty (nothing to paste), not_granted (refused, or read() not called from a click), unavailable.`},
 	{"network", `network: declares external origins the page reaches (disclosed to the viewer in Permissions).
 Declare {"network": {"origins": ["https://api.example.com"]}} (up to 32 http/https origins).
   const net = await claude.use("network")
@@ -224,6 +226,36 @@ Declare {"session": {}}.
   await chat.send("Summarize the board")
   await chat.stop()
 Codes: invalid_request, rate_limited, unavailable, upstream_error.`},
+	{"endpoints", `endpoints: custom OpenAPI HTTP endpoints backed by a sandboxed JS handler (_endpoints.js or entry) with db access.
+Declare {"endpoints": {"openapi": "3.1.0", "paths": {"/items": {"get": {}, "post": {}}}}}.
+  const ep = await claude.use("endpoints")
+  const spec = await ep.openapi()
+  const res = await ep.fetch("/items", {method: "POST", query: {filter: "open"}, body: {name: "Milk"}})   // standard Response
+Codes: invalid_request, tool_error, cancelled, upstream_error.`},
+	{"server", `server: local-first sync engine with journal, offline unsent queue, computed projections, collaborative text, and scoped files.
+Declare {"server": {}} (optional {"entry": "_server.js"}). Everyone who has the page has the same state, and sees each op; what is one viewer's own goes in db, with rules. At most 256 KiB a text or file, and 8 MiB in all.
+  const srv = await claude.use("server")
+  await srv.journal.append({kind: "set", key: "count", value: 1})
+  srv.computed.get("count"); srv.unsent.count(); await srv.sync()
+  await srv.text.splice("notes", 0, 0, "Hello"); srv.text.onChange("notes", fn)
+  await srv.files.put("draft.txt", "hi"); await srv.files.list()
+An op refused for good (over a limit) leaves the queue, and srv.sync() fails with its code.`},
+	{"call", `call: full-duplex voice conversation session with page tools, audio/screen/camera sharing, and live events.
+Declare {"call": {}} (optional {"voice": "buttery" | "airy" | "glassy" | "rounded", "canShare": true}).
+  const call = await claude.use("call")
+  await call.start({prompt: "You are a helpful tutor", voice: "buttery", tools: [...]})
+  call.onState(({state}) => ...); call.onUser(fn); call.onReply(fn); call.onReplyText(fn); call.onWord(fn); call.onEnd(fn)
+  await call.type("Hello"); await call.interrupt(); await call.mute(true); await call.share("screen"); await call.end()`},
+	{"desktop", `desktop: native Magpie standalone desktop window & OS bridge with 3-tier permissions (Default / App / Full Computer Access).
+Declare {"desktop": {}} (optional {"title": "...", "width": 1000, "height": 700}).
+  const d = await claude.use("desktop")
+  await d.fs.writeFile("state.json", "{}"); await d.os.platform(); await d.window.setBounds({width: 900, height: 640})
+  await d.notification.show({title: "Done", body: "Saved"}); await d.screen.getAllDisplays()
+  await d.shell.openPath(p); await d.globalShortcut.register("CmdOrCtrl+Shift+K", fn)
+  await d.Menu.setApplicationMenu([...]); await d.tray.set({title: "App"}); await d.app.dock.setBadge("3")
+  d.childProcess.exec("echo hi"); d.pty.spawn("sh", []); await d.install.request()
+A relative path is in the page's own folder (512 MiB), at every tier. App adds the project's folder of {"files": {}}: all of it but .git to read, no hidden file to write; shell.openPath opens pictures, media, PDF and text. Full adds every path, childProcess and pty; commands end when the viewer takes Full back or closes the page.
+A call the tier doesn't cover rejects with EPERM: ask with d.permissions.request("app" | "full"). install.request asks the viewer the first time; EPERM when they say no. desktop is null for a viewer on another computer.`},
 	{"permissions", `permissions: built in, never declared.
   const p = await claude.use("permissions")
   await p.state("db")          // "granted" for what the page declared, else "unavailable"
@@ -248,11 +280,22 @@ func GuideNames() []string {
 // Guide is the guide for names, every capability when there are none;
 // "self" is artifact's. An error names one it doesn't know.
 func Guide(names []string) (string, error) {
+	return GuideWithType(names, "")
+}
+
+// GuideWithType returns the capability guide and, when typeID is non-empty
+// (or "types" is requested), appends the Artifact Types Ecosystem reference.
+func GuideWithType(names []string, typeID string) (string, error) {
+	wantTypes := strings.TrimSpace(typeID) != ""
 	var want []string
 	for _, n := range names {
 		n = strings.ToLower(strings.TrimSpace(n))
 		if n == "self" {
 			n = "artifact"
+		}
+		if n == "types" {
+			wantTypes = true
+			continue
 		}
 		if n == "" || slices.Contains(want, n) {
 			continue
@@ -263,13 +306,25 @@ func Guide(names []string) (string, error) {
 		want = append(want, n)
 	}
 	var b strings.Builder
-	b.WriteString(guideIntro)
-	for _, c := range guideCaps {
-		if len(want) == 0 || slices.Contains(want, c.name) {
-			b.WriteString("\n")
-			b.WriteString(c.text)
+	if len(want) > 0 || !wantTypes {
+		b.WriteString(guideIntro)
+		for _, c := range guideCaps {
+			if len(want) == 0 || slices.Contains(want, c.name) {
+				b.WriteString("\n")
+				b.WriteString(c.text)
+				b.WriteString("\n")
+			}
+		}
+	}
+	if wantTypes {
+		tg, err := FormatTypesGuide(typeID)
+		if err != nil {
+			return "", err
+		}
+		if b.Len() > 0 {
 			b.WriteString("\n")
 		}
+		b.WriteString(tg)
 	}
 	return b.String(), nil
 }
