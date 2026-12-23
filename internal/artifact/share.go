@@ -41,7 +41,19 @@ const (
 	shareName       = "share.json"
 	shareConfigName = "share_site.json"
 	defaultShareURL = "https://usemagpie.ai"
+	// sharePages is where a page shared on usemagpie.ai is opened: a domain
+	// with nothing else on it (site/shares.js PAGES). Links given before it
+	// was there are on usemagpie.ai, which sends them on.
+	sharePages = "https://magpieusercontent.com"
 )
+
+// movedLink is a shared link, one given on usemagpie.ai where it is now.
+func movedLink(u string) string {
+	if rest, ok := strings.CutPrefix(u, defaultShareURL+"/a/"); ok {
+		return sharePages + "/a/" + rest
+	}
+	return u
+}
 
 // MaxShared is the most a shared version's files hold together, as
 // usemagpie.ai takes (site/shares.js MAX_BYTES).
@@ -187,9 +199,21 @@ func (s *Share) site() string {
 	if s.Site != "" {
 		return s.Site
 	}
-	base, ok := strings.CutSuffix(s.URL, "/a/"+s.ID)
-	if !ok || testing.Testing() && base == defaultShareURL {
+	base := s.base()
+	if base == "" || testing.Testing() && base == defaultShareURL {
 		return ShareSite()
+	}
+	return base
+}
+
+// base is the site s's link says it is shared on, "" when it says none.
+func (s *Share) base() string {
+	base, ok := strings.CutSuffix(s.URL, "/a/"+s.ID)
+	if !ok {
+		return ""
+	}
+	if base == sharePages {
+		return defaultShareURL
 	}
 	return base
 }
@@ -217,6 +241,7 @@ func Shared(id string) (*Share, error) {
 		// would share it again under a second link
 		return nil, fmt.Errorf("%s doesn't read: %v", filepath.Join(folder(id), shareName), err)
 	}
+	s.URL = movedLink(s.URL)
 	return s, nil
 }
 
@@ -431,10 +456,13 @@ func OwnerLink(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !strings.HasPrefix(got.URL, s.URL+"#owner=") {
+	// one shared before links moved is answered at its old link, the only
+	// one the magpie of then takes
+	link := movedLink(got.URL)
+	if !strings.HasPrefix(link, s.URL+"#owner=") {
 		return "", fmt.Errorf("usemagpie.ai's answer doesn't read: %q", got.URL)
 	}
-	return got.URL, nil
+	return link, nil
 }
 
 func validShareID(id string) bool {
@@ -719,6 +747,64 @@ func CreateShareInviteLink(ctx context.Context, id, role string, maxUses int, tt
 	return &out, nil
 }
 
+// DecideShareRequest approves or denies a pending visitor access request on the
+// sharing server.
+func DecideShareRequest(ctx context.Context, id, requestID, decision, role string) error {
+	s, err := Shared(id)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		return errors.New("it isn't shared")
+	}
+	site := s.site()
+	if site == "" {
+		return errors.New("sharing is off here")
+	}
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" || strings.ContainsAny(requestID, "/\\?#") {
+		return errors.New("invalid request id")
+	}
+	if decision != "approve" && decision != "deny" {
+		return errors.New("decision must be approve or deny")
+	}
+	reqBody := map[string]any{"decision": decision}
+	if role != "" {
+		reqBody["role"] = role
+	}
+	b, _ := json.Marshal(reqBody)
+	err = gone(shareAsk(ctx, http.MethodPost, site+"/api/shares/"+s.ID+"/requests/"+url.PathEscape(requestID), s, b, "application/json", nil))
+	if errors.Is(err, errShareNotFound) {
+		return ErrSharedGone
+	}
+	return err
+}
+
+// RevokeShareInviteLink deletes an active invite link on the sharing server.
+func RevokeShareInviteLink(ctx context.Context, id, linkID string) error {
+	s, err := Shared(id)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		return errors.New("it isn't shared")
+	}
+	site := s.site()
+	if site == "" {
+		return errors.New("sharing is off here")
+	}
+	linkID = strings.TrimSpace(linkID)
+	if linkID == "" {
+		return errors.New("link id is required")
+	}
+	b, _ := json.Marshal(map[string]string{"id": linkID})
+	err = gone(shareAsk(ctx, http.MethodDelete, site+"/api/shares/"+s.ID+"/links", s, b, "application/json", nil))
+	if errors.Is(err, errShareNotFound) {
+		return ErrSharedGone
+	}
+	return err
+}
+
 // ImportShared fetches a shared artifact bundle (from usemagpie.ai or a
 // self-hosted share URL) and imports it as a fresh local artifact (Remix).
 func ImportShared(ctx context.Context, shareURL, inviteToken, agent string) (*Artifact, error) {
@@ -727,7 +813,7 @@ func ImportShared(ctx context.Context, shareURL, inviteToken, agent string) (*Ar
 		return nil, errPlainShare
 	}
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("give a valid shared artifact URL (e.g. https://usemagpie.ai/a/<id>)")
+		return nil, errors.New("give a valid shared artifact URL (e.g. https://magpieusercontent.com/a/<id>)")
 	}
 	if inviteToken == "" && u.Fragment != "" {
 		for _, kv := range strings.Split(u.Fragment, "&") {

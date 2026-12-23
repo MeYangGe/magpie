@@ -1,10 +1,12 @@
 package gateway
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -132,6 +134,8 @@ type fakeDesktopBridge struct {
 	popupHandle string
 	popupItems  []map[string]any
 	popupEmit   DesktopEventSink
+	registering func() // as a shortcut is being registered
+	showing     func() // as a tray icon is being shown
 }
 
 func (f *fakeDesktopBridge) AllDisplays() []map[string]any {
@@ -151,6 +155,9 @@ func (f *fakeDesktopBridge) ShowNotification(title, body string) error {
 	return nil
 }
 func (f *fakeDesktopBridge) RegisterShortcut(artID, handleID, accelerator string, emit DesktopEventSink) bool {
+	if f.registering != nil {
+		f.registering()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.shortcuts == nil {
@@ -192,6 +199,9 @@ func (f *fakeDesktopBridge) SetDockIcon(icon string) error {
 	return nil
 }
 func (f *fakeDesktopBridge) SetTray(_ string, handleID string, opts map[string]any, emit DesktopEventSink) error {
+	if f.showing != nil {
+		f.showing()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.trayHandle, f.trayOpts, f.trayEmit, f.trayRemoved = handleID, opts, emit, false
@@ -371,13 +381,31 @@ func TestDesktopHostBridgeDelegationAndCallbacks(t *testing.T) {
 	}
 }
 
+// The viewer takes the access back while the system is being given the key:
+// their click has nothing to unregister yet, and the key stays taken.
+func TestDesktopShortcutEndsWithTheAccess(t *testing.T) {
+	id, _, call := deskPage(t)
+	setTier(t, id, artifact.DesktopTierApp)
+	bridge := &fakeDesktopBridge{registering: func() {
+		setTier(t, id, artifact.DesktopTierDefault)
+		desktopStateOf(id, nil).held(artifact.DesktopTierDefault)
+	}}
+	SetDesktopHostBridge(bridge)
+	t.Cleanup(func() { SetDesktopHostBridge(nil) })
+
+	if code, _ := call("globalShortcut", "register", "gs", "Cmd+V"); code != "EPERM" {
+		t.Errorf("a shortcut registered past the access: %q", code)
+	}
+	if n := len(bridge.shortcuts); n != 0 {
+		t.Errorf("%d shortcuts are still the page's", n)
+	}
+}
+
 func TestDesktopOSNotificationCommandFallback(t *testing.T) {
 	orig := runDesktopNotifyCommand
-	var gotBin string
-	var gotArgs []string
-	runDesktopNotifyCommand = func(_ context.Context, name string, args ...string) error {
-		gotBin = name
-		gotArgs = append([]string(nil), args...)
+	var got *exec.Cmd
+	runDesktopNotifyCommand = func(cmd *exec.Cmd) error {
+		got = cmd
 		return nil
 	}
 	t.Cleanup(func() { runDesktopNotifyCommand = orig })
@@ -388,12 +416,59 @@ func TestDesktopOSNotificationCommandFallback(t *testing.T) {
 		}
 		t.Fatalf("ShowDesktopOSNotification failed: %v", err)
 	}
-	if gotBin == "" {
+	if got == nil {
 		t.Fatal("expected OS notification command to run")
 	}
-	// Verify title and body were passed verbatim as separate argv elements (no shell interpolation).
-	joined, _ := json.Marshal(gotArgs)
-	if !strings.Contains(string(joined), "Alert; rm -rf /") || !strings.Contains(string(joined), "Body $(whoami)") {
-		t.Fatalf("expected verbatim argv, got %s %s", gotBin, joined)
+}
+
+// A page needs no permission to show a notification, so what it writes is
+// never code. PowerShell joins every argument after -Command into the script
+// it runs: a title given as one was run (`; calc`).
+func TestDesktopNotificationIsNeverCode(t *testing.T) {
+	const title, body = "x; Start-Process calc", `"; Start-Process notepad; <a href="file:///etc">`
+	cmd, err := desktopNotifyCommand(t.Context(), "windows", title, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := slices.Index(cmd.Args, "-Command"); n < 0 || n != len(cmd.Args)-2 {
+		t.Errorf("the script isn't the last argument: %q", cmd.Args)
+	}
+	if all := strings.Join(cmd.Args, " "); strings.Contains(all, "calc") || strings.Contains(all, "notepad") {
+		t.Errorf("the page's words are in PowerShell's script: %q", cmd.Args)
+	}
+	for _, want := range []string{notifyTitleEnv + "=" + title, notifyBodyEnv + "=" + body} {
+		if !slices.Contains(cmd.Env, want) {
+			t.Errorf("no %q in the command's environment", want)
+		}
+	}
+
+	cmd, err = desktopNotifyCommand(t.Context(), "darwin", title, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"--", title, body}; !slices.Equal(cmd.Args[3:], want) || strings.Contains(cmd.Args[2], "calc") {
+		t.Errorf("osascript is given %q", cmd.Args)
+	}
+
+	if got := notifyText("  a\x00b\u4f60 ", 4); got != "ab" {
+		t.Errorf("a cut notification says %q", got)
+	}
+}
+
+// The real PowerShell shows a balloon whose words would have run as code.
+func TestDesktopNotificationRunsNothingOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PowerShell's own reading of its arguments")
+	}
+	dir := t.TempDir()
+	made := filepath.Join(dir, "made")
+	cmd, err := desktopNotifyCommand(t.Context(), "windows", "x; New-Item -ItemType File -Path '"+made+"'", "$(New-Item -ItemType File -Path '"+made+"')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.CombinedOutput()
+	t.Logf("powershell: %v %s", err, out)
+	if _, err := os.Stat(made); err == nil {
+		t.Fatal("PowerShell ran the notification's words")
 	}
 }

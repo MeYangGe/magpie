@@ -58,7 +58,7 @@ function world() {
   const waits = [], ctx = { waitUntil: (p) => waits.push(p) };
   const site = async (req) => {
     const url = new URL(req.url);
-    if (url.host === "a.usemagpie.ai") return content(req, env);
+    if (url.host === "a.magpieusercontent.com") return content(req, env);
     return (await api(req, env, ctx)) || (await shareAPI(req, env, ctx)) || (await page(req, env)) || new Plain("not found", { status: 404 });
   };
   const owner = async (method, path, token, body) => {
@@ -85,7 +85,9 @@ function world() {
     await context.route("**/*", async (route) => {
       const r = route.request(), url = new URL(r.url());
       if (url.pathname === "/img/magpie-small.svg") return route.fulfill({ status: 200, contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg>' });
-      if (!["usemagpie.ai", "a.usemagpie.ai"].includes(url.host)) return errors.push("asked " + url), route.abort();
+      // the site is asked for its pictures alone
+      if (url.href === "https://usemagpie.ai/favicon.png") return route.fulfill({ status: 404 });
+      if (!["magpieusercontent.com", "a.magpieusercontent.com"].includes(url.host)) return errors.push("asked " + url), route.abort();
       const body = ["GET", "HEAD"].includes(r.method()) ? undefined : r.postDataBuffer();
       const res = await site(new Request(url, { method: r.method(), headers: { ...(await r.allHeaders()), "CF-Connecting-IP": ip }, body }));
       if (/\/rt\/comments$/.test(url.pathname)) await it.held;
@@ -94,9 +96,9 @@ function world() {
       const mark = /^text\/html; charset=utf-8/.test(res.headers.get("Content-Type")) ? [Buffer.from("\ufeff")] : [];
       return route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.concat([...mark, Buffer.from(await res.arrayBuffer())]) });
     });
-    await context.routeWebSocket(/^wss:\/\/usemagpie\.ai\//, async (ws) => {
+    await context.routeWebSocket(/^wss:\/\/magpieusercontent\.com\//, async (ws) => {
       const url = ws.url().replace("wss:", "https:");
-      const res = await site(new Request(url, { headers: { Upgrade: "websocket", Origin: "https://usemagpie.ai", "CF-Connecting-IP": ip } }));
+      const res = await site(new Request(url, { headers: { Upgrade: "websocket", Origin: "https://magpieusercontent.com", "CF-Connecting-IP": ip } }));
       if (res.status !== 101) return ws.close({ code: 1011, reason: String(res.status) });
       const end = res.webSocket, obj = env.LIVE.objs.get(url.match(/shares\/([a-z2-7]{16})/)[1]);
       end.got.forEach((m) => ws.send(JSON.stringify(m)));
@@ -118,7 +120,7 @@ function world() {
       btn: p.locator(".cmt-btn"), drawer: p.locator(".cmt-drawer"), sheet: p.locator(".sheet"), name: p.locator(".sheet .nm"), picker: p.locator(".cmt-pick"), join: p.locator(".sheet [type=submit]"),
       box: p.locator(".cmt-in"), post: p.locator(".cmt-form [type=submit]"), items: p.locator(".cmt-item"), pins: p.locator(".pin:not(.draft):visible"), draft: p.locator(".pin.draft:visible"), spot: p.locator(".cmt-spot"), hl: p.locator(".hl"),
       go: async (id, more = "") => {
-        await p.goto(`https://usemagpie.ai/a/${id}${more}`);
+        await p.goto(`https://magpieusercontent.com/a/${id}${more}`);
         await it.btn.waitFor();
       },
       join_: async (name) => {
@@ -335,7 +337,7 @@ const TESTS = {
         const out = [];
         for (const t of ["", "x", ...(window.tokens || [])]) for (const op of ["list", "create", "reply", "resolve", "delete", "purge"]) {
           try {
-            const r = await fetch("https://usemagpie.ai/api/shares/" + id + "/rt/comments", { method: "POST", body: JSON.stringify({ t, op, text: "forged", version: 1, thread: "x", author: "x" }) });
+            const r = await fetch("https://magpieusercontent.com/api/shares/" + id + "/rt/comments", { method: "POST", body: JSON.stringify({ t, op, text: "forged", version: 1, thread: "x", author: "x" }) });
             out.push(op + " " + r.status);
           } catch (e) { out.push(op + " refused"); }
         }
@@ -371,7 +373,7 @@ const TESTS = {
       await b.say("secretwords two");
       await a.items.nth(1).waitFor();
       await a.items.nth(0).locator(".fold").click(); // reveal goes to the frame too
-      const frame = a.p.frames().find((f) => f.url().includes("a.usemagpie.ai"));
+      const frame = a.p.frames().find((f) => f.url().includes("a.magpieusercontent.com"));
       const got = await frame.evaluate((id) => tryAll(id), sh.id);
       assert.deepEqual(got.filter((x) => !/ (refused|401|403|400|404)$/.test(x)), [], "the page's scripts got through");
       const heard = await frame.evaluate(() => [...ported, ...told]);
@@ -480,6 +482,139 @@ const TESTS = {
     await a.pins.first().waitFor();
     assert.equal(await a.btn.textContent(), "评论 1");
     assert.deepEqual(a.errors, []);
+  },
+
+  // a name given once is used from then on: on the next visit, under a
+  // newer version, on another link. It is changed from the header, and
+  // what was said before keeps the name it was said under.
+  async name(browser, ename) {
+    const W = world(), sh = await W.share(served(PLAN.zh), { artifactVersion: 4 }), other = await W.share(served(PLAN.en));
+    const a = await W.person(browser, { locale: "zh-CN" }), b = await W.person(browser, { locale: "zh-CN" });
+    const me = (who) => who.p.locator("header .me");
+    const names = (who) => who.p.locator(".cmt-item .name").allTextContents();
+    await a.go(sh.id);
+    await a.join_("小王");
+    // left at once, before the answer to it came
+    a.held = new Promise(() => {});
+    await a.say("第四版的评论");
+    assert.equal(await a.box.inputValue(), "第四版的评论");
+    await a.p.goto("about:blank");
+    a.held = null;
+    await W.update(sh, served(PLAN.zh.replace("8 日", "5 日")), { artifactVersion: 7 });
+
+    // back: nothing to fill in, and the comment is under the same name
+    for (const width of [980, 420]) {
+      await a.p.setViewportSize({ width, height: 640 });
+      await a.go(sh.id);
+      await a.f.locator("#cell", { hasText: "5 日" }).waitFor();
+      assert.equal(await a.sheet.isVisible(), false, "asked for the name again");
+      assert.equal(await me(a).textContent(), "小王");
+      if (!(await a.drawer.isVisible())) await a.btn.click();
+      await a.box.waitFor();
+      assert.equal(await a.p.locator(".cmt-name").isVisible(), false, "asked for the name again");
+      await a.p.locator(".others").waitFor();
+      assert.equal(await a.box.inputValue(), "", "sent words came back");
+      if (shots && ename === "chromium") await a.still(), await a.p.screenshot({ path: `${shots}/zh-${width}-second-visit.png` });
+    }
+    await a.p.setViewportSize({ width: 980, height: 640 });
+    await a.say("第七版的评论");
+    await a.p.waitForFunction(() => !document.querySelector(".cmt-in").value);
+
+    // another link of the site's has it too, and no page can read it
+    await a.go(other.id);
+    assert.equal(await me(a).textContent(), "小王");
+    const reach = await a.f.locator("body").evaluate(() =>
+      [() => localStorage.length, () => sessionStorage.length, () => document.cookie, () => top.history.state, () => top.localStorage.length].map((f) => {
+        try {
+          return "read " + f();
+        } catch (e) {
+          return e.name;
+        }
+      }),
+    );
+    assert.deepEqual(reach, Array(5).fill("SecurityError"));
+
+    // the same name on somebody else is nobody's business, and gives them
+    // nothing of the first one's
+    await b.go(sh.id);
+    await b.join_("小王");
+    await b.items.first().waitFor();
+    await b.items.first().locator(".fold").click();
+    assert.equal(await b.p.locator(".cmt-item.open .cmt-top .icon").count(), 0);
+
+    // changed: from here on, and only from here on
+    await a.go(sh.id);
+    await me(a).click();
+    assert.equal(await a.name.inputValue(), "小王");
+    if (shots && ename === "chromium") await a.still(), await a.p.screenshot({ path: `${shots}/zh-980-change-name.png` });
+    await a.name.fill("王老师");
+    await a.join.click();
+    await me(a).filter({ hasText: "王老师" }).waitFor();
+    if (!(await a.drawer.isVisible())) await a.btn.click();
+    await a.box.waitFor();
+    await a.say("改名以后的评论");
+    const said = await names(a);
+    assert.equal(said.length, 2);
+    assert.match(said[0], /小王/);
+    assert.match(said[1], /王老师/);
+
+    // what the browser kept is only what the header shows: the name on a
+    // comment is the site's own, as long and as plain as it allows
+    await a.p.evaluate(() => {
+      const v = JSON.parse(localStorage.getItem("magpie.visitor"));
+      localStorage.setItem("magpie.visitor", JSON.stringify({ ...v, name: "<b>别人</b>\n" + "长".repeat(5000) }));
+    });
+    await a.go(sh.id);
+    assert.equal(await me(a).textContent(), "王老师");
+    if (!(await a.drawer.isVisible())) await a.btn.click();
+    await a.say("再说一句");
+    assert.match((await names(b)).at(-1), /王老师/);
+    assert.deepEqual([...a.errors, ...b.errors], []);
+  },
+
+  // a browser that keeps nothing (cookies blocked) or has no room left:
+  // the name and the words typed last while the page is open, one loaded
+  // again included
+  async blocked(browser) {
+    for (const how of ["blocked", "full"]) {
+      const W = world(), sh = await W.share(served(PLAN.zh), { artifactVersion: 4 });
+      const a = await W.person(browser, { locale: "zh-CN" }), b = await W.person(browser, { locale: "zh-CN" });
+      await a.context.addInitScript((how) => {
+        const no = () => {
+          throw new DOMException("no", how === "full" ? "QuotaExceededError" : "SecurityError");
+        };
+        if (how === "full") Storage.prototype.setItem = no;
+        else for (const k of ["localStorage", "sessionStorage"]) Object.defineProperty(window, k, { get: no });
+      }, how);
+      await a.go(sh.id);
+      await a.join_("小王");
+      assert.equal(await a.p.locator("header .me").textContent(), "小王");
+      await a.say("第一条");
+      const cell = await middle(a.f.locator("#cell"));
+      await a.p.mouse.click(cell.x, cell.y);
+      await a.spot.filter({ hasText: "8 日" }).waitFor();
+      await a.box.fill("还没写完的");
+      await W.update(sh, served(PLAN.zh.replace("8 日", "5 日")), { artifactVersion: 5 });
+      await a.f.locator("#cell", { hasText: "5 日" }).waitFor();
+      await a.drawer.waitFor();
+      assert.equal(await a.box.inputValue(), "还没写完的", how);
+      await a.spot.filter({ hasText: "8 日" }).waitFor();
+      await a.post.click();
+      await b.go(sh.id);
+      await b.btn.click();
+      await b.items.first().locator(".cmt-first", { hasText: "还没写完的" }).waitFor();
+      assert.match(await b.items.first().locator(".name").textContent(), /小王/);
+      // sent words are gone from what is kept, and so is a visitor who left
+      await a.p.waitForFunction(() => !document.querySelector(".cmt-in").value);
+      await a.p.waitForTimeout(700);
+      await a.p.reload();
+      await a.box.waitFor();
+      assert.equal(await a.box.inputValue(), "", how);
+      await a.p.locator("header .me").click();
+      await a.p.locator(".sheet .out").click();
+      await a.p.locator(".cmt-name").waitFor();
+      assert.deepEqual([...a.errors, ...b.errors], []);
+    }
   },
 
   // a pin leaves the words it is on to be read, whatever is around them:
@@ -620,7 +755,7 @@ const TESTS = {
     await b.click();
     assert.equal(await b.getAttribute("data-n"), "1");
     // a file of the share's: its comments are on the whole page
-    await a.p.goto(`https://usemagpie.ai/a/${sh.id}/more.html`);
+    await a.p.goto(`https://magpieusercontent.com/a/${sh.id}/more.html`);
     await a.btn.waitFor();
     if (!(await a.drawer.isVisible())) await a.btn.click();
     await a.box.waitFor();
@@ -630,7 +765,7 @@ const TESTS = {
     assert.equal(await a.pins.count(), 0);
     // a share made before the pins has a runtime that can't be asked
     const old = await W.share(PLAN.en);
-    await a.p.goto(`https://usemagpie.ai/a/${old.id}`);
+    await a.p.goto(`https://magpieusercontent.com/a/${old.id}`);
     await a.btn.waitFor();
     await a.btn.click();
     await a.say("whole page");

@@ -59,18 +59,22 @@ type callToolResult struct {
 }
 
 type callSession struct {
-	mu       sync.Mutex
-	id       string
-	artID    string
-	prompt   string
-	voice    string
-	language string
-	speed    float64
-	model    string
-	replies  string
-	tools    []callToolDef
-	history  []map[string]any
-	lastAt   time.Time // under callSessMu, as callSess is
+	mu             sync.Mutex
+	id             string
+	artID          string
+	prompt         string
+	voice          string
+	language       string
+	speed          float64
+	model          string
+	replies        string
+	tools          []callToolDef
+	history        []map[string]any
+	version        int                 // the page's, that started it
+	held           bool                // page held auto-turn detection via holdTurn(true)
+	realtimeTarget *realtimeCallTarget // set before the call is kept, and never after
+	hangUp         context.CancelFunc  // ends the call's voice socket; nil with none open
+	lastAt         time.Time           // under callSessMu, as callSess is
 }
 
 var (
@@ -318,6 +322,7 @@ func (s *Server) artifactCall(w http.ResponseWriter, r *http.Request) {
 		cs := &callSession{
 			id:       newCallID(),
 			artID:    a.ID,
+			version:  ver,
 			prompt:   c.Prompt,
 			voice:    voice,
 			language: lang,
@@ -342,14 +347,26 @@ func (s *Server) artifactCall(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		cs.history, _ = callTrimmed(cs.history)
+		if cs.replies != "text" {
+			cs.realtimeTarget = callRealtimeTarget(r, cs.model)
+		}
 		keepCallSession(cs)
 
+		mode := "pipeline"
+		if cs.realtimeTarget != nil {
+			mode = "realtime"
+		}
 		resp := map[string]any{
 			"callId":   cs.id,
-			"mode":     "pipeline",
+			"mode":     mode,
 			"canShare": cfg == nil || cfg.CanShare || v.Capabilities.Has("camera") || v.Capabilities.Has("screenshare"),
 			"hasSTT":   AudioModel(catalog.ServesTranscription) != "",
 			"hasTTS":   AudioModel(catalog.ServesSpeech) != "",
+		}
+		if cs.realtimeTarget != nil {
+			resp["protocol"] = cs.realtimeTarget.Protocol
+			resp["realtimeModel"] = cs.realtimeTarget.Display
+			resp["wsPath"] = ArtifactPath(a.ID, 0) + artifactAPIDir + "call/ws"
 		}
 		if strings.TrimSpace(c.Opening) != "" {
 			turn, done, e := callTurn(r, a.ID)
@@ -512,10 +529,16 @@ func (s *Server) artifactCall(w http.ResponseWriter, r *http.Request) {
 
 	case "end":
 		callSessMu.Lock()
-		if cs := callSess[c.CallID]; cs != nil && cs.artID == a.ID {
+		cs := callSess[c.CallID]
+		if cs != nil && cs.artID == a.ID {
 			delete(callSess, c.CallID)
+		} else {
+			cs = nil
 		}
 		callSessMu.Unlock()
+		if cs != nil {
+			cs.endSocket()
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ended": true})
 
 	default:
