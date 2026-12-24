@@ -112,6 +112,10 @@ type candidate struct {
 	// what a member listed after it stands in for (standsInFor)
 	member string
 	place  int
+	// rerouted is when the user last changed, in the group asked for or
+	// in one of its groups this one is reached through, how it routes or
+	// what it lists ahead of this one (provider.Member.ReroutedAt)
+	rerouted time.Time
 	// amounts are the amounts of the pause rules that hold for the member
 	// now, none gone as it was planned (provider.Member.Amounts): checked
 	// again as it is asked (amountTake)
@@ -139,6 +143,9 @@ type candidate struct {
 	everyOne bool
 	// retryDeclined is the upstream reply's hint on this try only.
 	retryDeclined bool
+	// limits is what the limit being rested rests, set by restAfterMarked
+	// on its own copy (unsaidLimit).
+	limits restScope
 }
 
 // Either the user or the upstream can rule out another try (#10269).
@@ -320,9 +327,11 @@ func (c candidate) isOpenRouterFree() bool {
 
 // restID is the candidate's model's own rest key: a free OpenRouter
 // model's, whose rate limit is its free-tier limit, a subscription's, out
-// of a pool of its allowance that counts some models only (pooled), and
-// any key's or account's model its vendor said it doesn't serve it
-// (modelRefused). An account-level rest stays on restKey.
+// of a pool of its allowance that counts some models only (pooled), any
+// key's or account's model its vendor said it doesn't serve it
+// (modelRefused) or named as the one limited (modelNamed), and a custom
+// provider's or a relay's model limited with nothing said of whose limit
+// it is (unsaidLimit). An account-level rest stays on restKey.
 func (c candidate) restID() string {
 	return c.restKey() + "/" + c.model
 }
@@ -999,6 +1008,7 @@ func planLevel(root, g provider.Group, ms []provider.Member, depth int, from pro
 	keys := func(m provider.Member) []candidate {
 		cs, aside, left, barred := perKeyBarred(m.Provider, m.Model, from)
 		caps := memberCaps(root, m)
+		rerouted := m.ReroutedAt(&root)
 		// a group the member is reached through that is held to some
 		// accounts (Group.Accounts) holds it to them: one it leaves out
 		// is said on the plan's left, held, as a gateway key's are
@@ -1030,6 +1040,7 @@ func planLevel(root, g provider.Group, ms []provider.Member, depth int, from pro
 				l[i].patience = innerPatience(m)
 				l[i].caps = caps
 				l[i].amounts = m.Amounts
+				l[i].rerouted = rerouted
 				if len(m.Path) > 0 {
 					l[i].member = m.Path[0]
 				}
@@ -2966,14 +2977,15 @@ func elsewhere(left []candidate, c candidate) []candidate {
 // (siwcNotEligible): the account's, not the request's. Nor a vendor's
 // own word that it suspended the account (provider.SuspendedBy), or xAI's
 // denying it its chat endpoint (provider.XAIDenied), which name the
-// account alone.
+// account alone. Nor one that says the account is not active
+// (accountInactive, #10532): the others may be.
 func riskRefused(c candidate, status int, header http.Header, body []byte) bool {
 	if failureOf(c, status, body) != failRestricted || remoteModelRest(c, failRestricted, header) {
 		return false
 	}
 	status = carriedStatus(status, body)
 	return !googleSuspended(c.p, status, body) && !claudeAccountOff(c.p, status, body) && !bodyHas(wordsOf(body), provider.CopilotToSHint) && !siwcNotEligible(c.p, status, body) &&
-		!c.p.TurnedAway(status, body)
+		!c.p.TurnedAway(status, body) && !accountInactive(status, body)
 }
 
 // elsewhereWeighed is elsewhere on a list of candidates beside their
@@ -4142,8 +4154,20 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 	if h.status == 0 {
 		h.writeHeader(http.StatusOK)
 	}
+	// what goes by as it comes is mostly words, read once for all below
+	var word streamWord
+	if h.passing && len(h.retold) == 0 {
+		word = streamWordOf(b)
+	}
 	if h.loop != nil && !h.whole && h.status < 400 {
-		if t, ok := h.loop.feed(b); ok {
+		var t loopTrip
+		var ok bool
+		if word.b != nil {
+			t, ok = h.loop.feedWord(word)
+		} else {
+			t, ok = h.loop.feed(b)
+		}
+		if ok {
 			switch {
 			case h.reask != nil && h.reask(t):
 				h.reasked++
@@ -4155,8 +4179,13 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 			}
 		}
 	}
-	h.see(b)
-	h.first.see(b)
+	if word.b != nil {
+		h.seeWord(word)
+		h.first.seeWord(word)
+	} else {
+		h.see(b)
+		h.first.see(b)
+	}
 	h.heard = time.Now()
 	if h.wholeUnsure {
 		head := append(h.held.Bytes()[:h.held.Len():h.held.Len()], b...)
@@ -4181,12 +4210,21 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 		}
 		return len(b), nil
 	}
-	if h.first.first != 0 || h.passing {
+	if word.b != nil {
+		h.refusalAfterWord(word)
+	} else if h.first.first != 0 || h.passing {
 		h.refusalAfter(b)
 	}
 	if h.passing {
 		h.sent(b)
-		if n, err := h.w.Write(retell(h.retold, b)); err != nil {
+		var n int
+		var err error
+		if ww, ok := h.w.(wordWriter); ok && word.b != nil {
+			n, err = ww.writeWord(word)
+		} else {
+			n, err = h.w.Write(retell(h.retold, b))
+		}
+		if err != nil {
 			return n, err
 		}
 		return len(b), nil

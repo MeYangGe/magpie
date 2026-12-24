@@ -241,11 +241,7 @@
     var p = api(op, { version: C.pinned ? C.version : 0 }).then(function (j) {
       threads = j.threads || [];
       versions = Array.isArray(j.versions) ? j.versions : [];
-      var top = Math.max(latest, j.version || 0, versions.length ? versions[0].n || 0 : 0);
-      if (top > latest) {
-        latest = top;
-        if (!C.pinned) shown = top;
-      }
+      newer(Math.max(j.version || 0, versions.length ? versions[0].n || 0 : 0));
       agent = j.agent || { can: "no_session" };
       me = j.me || "";
       link = j.link || null;
@@ -508,6 +504,7 @@
   });
   frame.addEventListener("load", function () {
     pageThere = false;
+    uiAvoidRect = null;
     drawReading("idle");
     if (soundBtn) { soundBtn.remove(); soundBtn = null; }
     caReg = caWant = null;
@@ -751,6 +748,7 @@
     drawPins();
   }
   // place node near point (x, y) in the window, inside it
+  var uiAvoidRect = null;
   function place(node, x, y) {
     ui.appendChild(node);
     var w = node.offsetWidth, h = node.offsetHeight, W = innerWidth, H = innerHeight;
@@ -758,6 +756,16 @@
     if (left + w > W - 12) left = Math.max(12, x - w - 14);
     if (top + h > H - 12) top = Math.max(12, H - h - 12);
     if (top < 12) top = 12;
+    if (uiAvoidRect) {
+      var a = uiAvoidRect, gap = 8;
+      var hits = left < a.right + gap && left + w > a.left - gap && top < a.bottom + gap && top + h > a.top - gap;
+      if (hits) {
+        if (a.bottom + gap + h <= H - 12) top = a.bottom + gap;
+        else if (a.top - gap - h >= 12) top = a.top - gap - h;
+        else if (a.right + gap + w <= W - 12) left = a.right + gap;
+        else if (a.left - gap - w >= 12) left = a.left - gap - w;
+      }
+    }
     node.style.left = left + "px";
     node.style.top = top + "px";
     node.style.transformOrigin = (left > x ? "0 " : "100% ") + Math.max(0, Math.min(h, y - top)) + "px";
@@ -2158,6 +2166,21 @@
   }
   function handleUIAction(d) {
     if (d.kind === "comment") {
+      if (d.popupAt !== undefined) {
+        if (d.popupAt && typeof d.popupAt === "object") {
+          var fr = frame.getBoundingClientRect();
+          var ax = fr.left + (Number(d.popupAt.x) || 0);
+          var ay = fr.top + (Number(d.popupAt.y) || 0);
+          uiAvoidRect = {
+            left: ax,
+            top: ay,
+            right: ax + Math.max(0, Number(d.popupAt.width) || 0),
+            bottom: ay + Math.max(0, Number(d.popupAt.height) || 0),
+          };
+        } else {
+          uiAvoidRect = null;
+        }
+      }
       if (d.menu !== undefined) {
         if (d.menu) openDrawer(); else closeDrawer();
       } else if (d.list !== undefined) {
@@ -2451,6 +2474,10 @@
         case "tool":
           emitCallEv({ type: "tool", id: m.id, name: m.name, input: m.input || {} });
           break;
+        case "closing":
+          if (callSess) callSess.closingNotified = true;
+          emitCallEv({ type: "closing", reason: m.reason || "time_limit", remainingMs: m.remainingMs | 0 });
+          break;
         case "error":
           // magpie won't send it on: it isn't tried another way
           if (m.code === "not_granted") callSess.asked = [];
@@ -2587,6 +2614,10 @@
   }
   function deliverCallReply(j) {
     if (!callSess) return;
+    if (j && j.closing && !callSess.closingNotified) {
+      callSess.closingNotified = true;
+      emitCallEv({ type: "closing", reason: j.closing.reason || "time_limit", remainingMs: j.closing.remainingMs | 0 });
+    }
     if (j.userText) emitCallEv({ type: "user", text: j.userText });
     if (Array.isArray(j.toolCalls) && j.toolCalls.length) {
       j.toolCalls.forEach(function (tc) { emitCallEv({ type: "tool", id: tc.id, name: tc.name, input: tc.input }); });
@@ -2628,6 +2659,7 @@
     stopCallAudio();
     stopCallRealtime();
     var prev = callSess;
+    if (prev && prev.closingTimer) { clearTimeout(prev.closingTimer); prev.closingTimer = 0; }
     callSess = null;
     if (callAsk) callAsk.done("dismissed");
     drawCallBar();
@@ -2654,6 +2686,16 @@
           callSess.id = j.callId;
           callSess.canShare = !!j.canShare;
           callSess.micRate = j.micRate;
+          if (j.maxDurationMs > 0) {
+            var lead = j.closingLeadMs > 0 ? j.closingLeadMs : 60000;
+            var delay = Math.max(0, j.maxDurationMs - lead);
+            var sessRef = callSess;
+            sessRef.closingTimer = setTimeout(function () {
+              if (callSess !== sessRef || sessRef.closingNotified) return;
+              sessRef.closingNotified = true;
+              emitCallEv({ type: "closing", reason: "time_limit", remainingMs: lead });
+            }, delay);
+          }
           setCallState("listening");
           if (j.mode === "realtime" && j.wsPath) openCallRealtimeWS(j.wsPath, j.callId);
           deliverCallReply(j);
@@ -2758,11 +2800,10 @@
   // -- desktop (native Magpie desktop host & 3-tier permissions) --------
   var desktopES = null, desktopAsk = null;
   function ensureDesktopEvents() {
-    if (desktopES || !window.EventSource) return;
-    desktopES = new EventSource(C.api + "/desktop/events?t=" + encodeURIComponent(C.token));
-    desktopES.onmessage = function (ev) {
-      try { toPage({ type: "desktop-ev", ev: JSON.parse(ev.data || "{}") }); } catch (e) {}
-    };
+    if (desktopES) return;
+    // what a program said while no stream was open is said to nobody: it
+    // stays open for as long as the page does
+    desktopES = stream("/desktop/events", function (ev) { toPage({ type: "desktop-ev", ev: ev }); });
   }
   function desktopAPI(module, method, args) {
     return desktopPost({ module: module, method: method, args: args || [] });
@@ -4443,26 +4484,81 @@
   });
 
   // -- changes ----------------------------------------------------------
+  // stream hears an artifact's events, each a JSON object, at path until it
+  // is closed: got has each, up every opening (again: after a loss, so what
+  // came meanwhile is asked for), down each loss. It is a WebSocket: a
+  // browser keeps six other connections to a host, for all its tabs
+  // together, and an EventSource holds one of them. That one is for where
+  // no WebSocket gets through (pageStream in the gateway's
+  // artifacts_stream.go). runtime.js and shell.js have the same function.
+  function stream(path, got, up, down) {
+    var conn, timer = 0, wait = 1000, socket = false, lost = false, over = false;
+    function address() {
+      var u = new URL(C.api + path, location.href);
+      u.searchParams.set("t", C.token);
+      return u;
+    }
+    function hear(e) {
+      var m;
+      try { m = JSON.parse(e.data); } catch (_) { return; }
+      if (m && typeof m === "object") got(m);
+    }
+    function opened() {
+      var again = lost;
+      lost = false;
+      wait = 1000;
+      if (up) up(again);
+    }
+    function gone() {
+      if (over) return;
+      lost = true;
+      if (down) down();
+      timer = setTimeout(dial, wait);
+      wait = Math.min(wait * 2, 10000);
+    }
+    function dial() {
+      var u = address();
+      u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+      try { conn = new WebSocket(u.href); } catch (_) { return events(); }
+      conn.onopen = function () { socket = true; opened(); };
+      conn.onmessage = hear;
+      // one that has opened here will again: it is magpie that is away
+      conn.onclose = function () { if (socket) gone(); else events(); };
+    }
+    function events() {
+      if (over) return;
+      if (typeof EventSource !== "function") return gone();
+      lost = true;
+      conn = new EventSource(address().href);
+      conn.onopen = opened;
+      conn.onmessage = hear;
+      conn.onerror = function () { conn.close(); gone(); };
+    }
+    dial();
+    return { close: function () { over = true; clearTimeout(timer); if (conn) conn.close(); } };
+  }
+  // magpie has version n; true: it is newer than those known. A page that
+  // follows its versions reloads itself
+  function newer(n) {
+    if (!(n > latest)) return false;
+    latest = n;
+    if (!C.pinned) {
+      var prev = shown;
+      shown = n;
+      if (!pageFollows) hotReload(n, false, prev);
+    }
+    return true;
+  }
   function listen() {
-    if (!window.EventSource) return;
-    var es = new EventSource(C.api + "/shell?t=" + encodeURIComponent(C.token));
-    es.onmessage = function (e) {
-      var d;
-      try { d = JSON.parse(e.data); } catch (x) { return; }
-      var reload = !!d.comments || !!d.link;
+    stream("/shell", function (d) {
       if (d.link && !C.pinned) loadInvite();
-      if (d.version > latest) {
-        latest = d.version;
-        // a page that follows its versions reloads itself
-        if (!C.pinned) {
-          var prev = shown;
-          shown = d.version;
-          if (!pageFollows) hotReload(d.version, false, prev);
-        }
-        reload = true;
-      }
-      if (reload) load();
-    };
+      if (newer(d.version) || d.comments || d.link) load();
+    }, function (again) {
+      // the threads, the newest version and the link, as they are now
+      if (!again) return;
+      if (!C.pinned) loadInvite();
+      load();
+    });
   }
   load();
   if (!C.pinned) loadInvite();

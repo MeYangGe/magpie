@@ -537,6 +537,16 @@ after asking, with no click opening the row twice. None says so, and a
 find field shows from 8. Every language, both engines, a window at 1000
 and 560 and a browser at 420, with no sideways scroll and the API faked.
 
+`artifact-many-open.test.cjs` opens fourteen artifact pages in one browser,
+two for each stream an artifact has, against a real HTTP/1.1 server (#9043):
+all load and hear what changes with none of the browser's six connections
+to a host held, a stream lost and back brings what came meanwhile, and with
+no WebSocket through an EventSource tells it all. Both engines.
+
+`artifact-streams.cjs` is for a test with a fake magpie of its own: with
+`overSockets(server)` the server-sent events its handler writes go out over
+the WebSockets the pages ask for first.
+
 `artifact-runtime.test.cjs` checks the page runtime (internal/artifact/runtime.js)
 as a page written for claude.ai's meets it: window.claude before the page's
 scripts, db and user resolved and the rest null, a bad path a TypeError at
@@ -710,6 +720,13 @@ under its last pill's menu, and a request's time must match `intlLang()`'s
 tag and not the browser's. Chromium and WebKit, at 1100px and 390px.
 `TestDatesFollowGUILanguage` (Go, run in CI) fails on any formatting call in
 the assets given no locale, `[]` or `undefined`.
+
+`list-names.test.cjs` checks `listNames` (i18n.js), which joins every list of
+names in a sentence: Chinese's 和 takes a space beside Latin letters, digits
+and their signs and none beside Chinese, and the other languages' lists are
+as `Intl.ListFormat` makes them. Chromium and WebKit.
+`TestNamesJoinedInOnePlace` (Go, run in CI) fails on an `Intl.ListFormat`
+anywhere else in the assets.
 
 `codex-scope.test.cjs` checks Codex's "applies to" on the window's opened,
 connected Codex row (wendy94ji1 on X): the row, its picker and the status
@@ -2639,6 +2656,13 @@ GLM Coding Plan or another provider in the group) is on its own line in English 
 another 405 gets none, and picking the request leaves the page where it is.
 Chromium and WebKit, API faked.
 
+`conversation-held.test.cjs` opens the Grok account and the xAI key that
+refused conversations (IAn2018cs on X): the row says how many and after
+when to retry, xAI's words, that every other conversation goes on, and Try
+now, clear of the line, lifts them by its key. Chromium and WebKit, six
+languages, at 980 and 420 px, light and dark, API faked. `ARTIFACT_DIR`
+keeps the pictures.
+
 `routing-xai-refused.test.cjs` opens a request two Grok accounts refused
 (IAn2018cs on X). The account xAI refused three times in a row says how long
 it rests, the one xAI suspended says it is disabled, with magpie's hint on
@@ -3873,6 +3897,14 @@ cover missing windows, historical end and sampling dates, Used/Left,
 restoring live values on 2 days/current cycle, and hiding live account
 controls while inspecting history.
 
+A past cycle lists the windows recorded in it, whatever the plan has today
+(Norethcy on X): a 5-hour window gone with Plus is back, first, in the cycles
+it was read in, also for a remote card and a pool's window; one the account
+has only since isn't in the cycles before; a window named anew is one row
+with the readings of both names; a window without a limit since keeps its
+one row; what the user hid stays away; and a window gone has no estimate.
+The current cycle, 2 days, 7 days and the tray stay with today's windows.
+
 
 `quota-curve.test.cjs` also checks that a completed cycle loads its own
 5-hour and weekly whole-window estimates from
@@ -4388,3 +4420,14 @@ and 420px; `BROWSER` narrows a run:
 ```sh
 node --test internal/gui/tests/provider-replay-thinking.test.cjs
 ```
+
+# A plugin's ban risk before it is added
+
+`teleagent-risk.test.cjs` checks that a plugin whose vendor bans accounts
+says so before it is installed (qtwaiter on X: his TeleAgent account was
+banned, and nothing had said it could be). Discover's card, the week's
+ranks and the plugin's page carry the "Ban risk" mark, with magpie's words
+for the two TeleAgent plugins and the package's own for one that declares
+a risk; one that declares none has no mark. The Add sheet's tile and the
+first sign-in say the same words. Every language, 980 and 420 wide, both
+engines; `MAGPIE_ASSETS`, `BROWSER`, `LANGS` and `ARTIFACT_DIR` as above.

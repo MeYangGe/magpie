@@ -153,8 +153,8 @@ type Settings struct {
 	// in percent (mirror960896 on X): 0 is magpie's own, else
 	// WallpaperShowMin to WallpaperShowMax. Set on the picture's route.
 	WallpaperShow int `json:"wallpaperShow,omitempty"`
-	// WallpaperDir is a local folder whose pictures magpie picks from at
-	// random each time it opens (chen on Discord). This computer's own
+	// WallpaperDir is a local folder whose pictures magpie picks from each
+	// time it opens, at random or in WallpaperOrder (chen on Discord). This computer's own
 	// (KeepOwn): another computer has its own folders. Set and cleared on
 	// appearance/wallpaper.
 	WallpaperDir string `json:"wallpaperDir,omitempty"`
@@ -162,6 +162,11 @@ type Settings struct {
 	// WallpaperDir, so the next open picks another when the folder has more
 	// than one picture. This computer's own (KeepOwn).
 	WallpaperFile string `json:"wallpaperFile,omitempty"`
+	// WallpaperOrder is how the next picture of WallpaperDir is picked:
+	// "" at random, WallpaperByName the one after the last by file name
+	// (chen on Discord). It goes with the folder (KeepOwn), set on
+	// appearance/folder.
+	WallpaperOrder string `json:"wallpaperOrder,omitempty"`
 	// WallpaperOff hides the saved background image without removing the
 	// picture or its folder source, so clicking the thumbnail toggles it
 	// back on and persists across updates (chen on Discord). This
@@ -2018,6 +2023,10 @@ type SkydivePrefs struct {
 	// Display is the only display shown to the model, 0 for all of them. One
 	// that is no longer connected counts as the main one.
 	Display uint32 `json:"display,omitempty"`
+	// KnowsAll says the user knows that 0 is all of the displays: until
+	// v0.1.7336 it was the main one alone. Whoever turns Skydive on or
+	// chooses a display since does; the others are told once, in its window.
+	KnowsAll bool `json:"knowsAll,omitempty"`
 	// Instructions are the user's own, given to the model as a session
 	// starts.
 	Instructions string `json:"instructions,omitempty"`
@@ -2527,6 +2536,9 @@ const (
 	WallpaperShowSelf = 16
 )
 
+// WallpaperByName is WallpaperOrder's file name order; "" is random.
+const WallpaperByName = "name"
+
 // WallpaperPath is the picture behind the window's pages, as it was
 // chosen, in magpie's folder.
 func WallpaperPath() string { return appdir.Join(Dir(), "wallpaper") }
@@ -2841,6 +2853,7 @@ func (s *Settings) KeepOwn(cur Settings) {
 	// this computer's switch
 	s.AgentTelemetryOff = cur.AgentTelemetryOff
 	s.WallpaperDir, s.WallpaperFile, s.WallpaperOff = cur.WallpaperDir, cur.WallpaperFile, cur.WallpaperOff
+	s.WallpaperOrder = cur.WallpaperOrder
 }
 
 // Wires is ModelWires with the provider's own id of each model the user
@@ -3523,6 +3536,9 @@ func SetSkydive(on bool) error {
 	s, err := loadChecked()
 	if err != nil {
 		return err
+	}
+	if on && !s.Skydive {
+		s.SkydivePrefs.KnowsAll = true // its page has the choice right there
 	}
 	s.Skydive = on
 	return save(s, false)

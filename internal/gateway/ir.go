@@ -276,6 +276,11 @@ type Request struct {
 	envInTurns bool
 	// envDir: that working directory, as the caller names it.
 	envDir string
+	// envGitUnsaid, envSystemUnsaid: the agent is on another computer
+	// (elsewhere), and the instructions that name that working directory
+	// don't say whether it is in a git repository, or don't say the system
+	// (envUnsaidNote).
+	envGitUnsaid, envSystemUnsaid bool
 	// envUnknown: the caller is on another computer (remoteCaller) and its
 	// instructions name no working directory, so the run's own prompt
 	// describes a machine no tool runs on, and nothing says which does
@@ -283,6 +288,9 @@ type Request struct {
 	envUnknown bool
 	// remoteCaller: the request came from another computer (not local).
 	remoteCaller bool
+	// elsewhere: the agent is on another computer (agentElsewhere), and so
+	// is the folder it names (clientWorkDir).
+	elsewhere bool
 	// instructionsKept is set on a request whose read kept the client's
 	// instruction roles in its messages (readResponsesFor, #2532): a
 	// Responses client's own system and developer items, which a relay
@@ -291,10 +299,12 @@ type Request struct {
 	// buildResponses folds it into the instructions, as the Chat and
 	// Anthropic builds do (#4632).
 	instructionsKept bool
-	// toMagpie: the client is another magpie, which is told no estimate
-	// of its prompt (startUsage); marked: and is told which of the reply's
-	// counts are estimates, and that its vendor counts no cache (toldTo)
-	toMagpie, marked bool
+	// startAlone: the client reads its prompt's size from message_start
+	// alone, and is told an estimate there when the upstream counted none
+	// yet (startUsage); marked: the client is another magpie, and is told
+	// which of the reply's counts are estimates, and that its vendor counts
+	// no cache. Both are set by who asked (toldTo).
+	startAlone, marked bool
 	// branch, for the Claude bridge, is the session of the run whose
 	// reply made the calls this request answers after another request
 	// did: its run branches off it there (subscriptionBridge.branch).
