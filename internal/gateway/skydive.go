@@ -77,6 +77,10 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 		turnAway(code, msg)
 		return
 	}
+	if err := s.skydives.room(skydiveWhose(r)); err != nil {
+		turnAway(skydiveRefusal(err), err.Error())
+		return
+	}
 	body, admitted := s.requestBody(w, r, provider.Chat)
 	if !admitted {
 		return
@@ -147,10 +151,7 @@ func (s *Server) skydive(w http.ResponseWriter, r *http.Request) {
 		// (key_model_fields.go)
 		sess, err := s.skydives.begin(r, side, c, heldBody(r, c.p, provider.Chat, c.model, body))
 		if err != nil { // magpie's own: this account isn't asked
-			st := http.StatusBadGateway
-			if no := (skydiveRefused{}); errors.As(err, &no) {
-				st = no.status
-			}
+			st := skydiveRefusal(err)
 			side.end(c.p, c.model, st, err, Usage{})
 			call.Fallback, call.refused = strings.Join(skipped, "; "), i == 0
 			refuse(st, err.Error())
@@ -386,6 +387,11 @@ type skydiveReply struct {
 	body   []byte
 }
 
+// skydiveVersion is the version of ChatGPT's own Skydive whose protocol
+// internal/skydive speaks. OpenAI goes by it, not by the offer alone, for what
+// the model may ask of the client.
+const skydiveVersion = "26.1217.1002610"
+
 // skydiveOffer sends the client's offer, as it wrote it, on p's account.
 func (s *Server) skydiveOffer(ctx context.Context, p provider.Provider, model string, body []byte) (skydiveReply, error) {
 	to := p.SkydiveURL()
@@ -403,7 +409,9 @@ func (s *Server) skydiveOffer(ctx context.Context, p provider.Provider, model st
 		return skydiveReply{status: http.StatusBadGateway}, err
 	}
 	// the account's sign-in alone, of all a Codex request is signed with:
-	// this isn't one, and it passes for no client of OpenAI's
+	// this isn't one. What asks is said to be no app of OpenAI's; the version
+	// says which of the protocol's features it knows, and without one the
+	// model isn't given those the offer names since (computer.inspect)
 	h := http.Header{}
 	for _, k := range []string{"Authorization", "Chatgpt-Account-Id"} {
 		if v := req.Header.Get(k); v != "" {
@@ -413,6 +421,7 @@ func (s *Server) skydiveOffer(ctx context.Context, p provider.Provider, model st
 	h.Set("Content-Type", "application/json")
 	h.Set("User-Agent", "skydive-client/1.0")
 	h.Set("X-Skydive-Preview", "1")
+	h.Set("OAI-Client-Version", skydiveVersion)
 	req.Header = h
 
 	var res *http.Response

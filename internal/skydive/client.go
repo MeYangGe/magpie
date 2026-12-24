@@ -109,6 +109,7 @@ type Client struct {
 	changed chan struct{}
 	over    context.CancelFunc // ends what goes on beside a session
 	going   bool               // the user said to go on past usagePause
+	reading *float64           // what used was before the session was asked for
 	early   []Order            // a session's orders until its offer, for afresh
 	heard   int                // the notes of the process so far
 
@@ -120,7 +121,7 @@ func (c *Client) Do(o Order) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.proc == nil {
-		if o.Do == "end" || o.Do == "composer" {
+		if o.Do == "end" || o.Do == "unasked" || o.Do == "composer" {
 			return nil // nothing to end, or to say it to
 		}
 		if err := c.spawn(); err != nil {
@@ -134,10 +135,26 @@ func (c *Client) Do(o Order) error {
 		}
 		c.session()
 		c.early = []Order{}
+	case "ahead":
+		if c.view.Live() {
+			return nil
+		}
+	case "unasked": // ends what was connected ahead, never what the user asked for
+		if c.view.Live() {
+			return nil
+		}
+		o.Do = "end"
 	case "resume", "text", "voice":
 		if c.view.State == Paused && c.view.Reason == "usage" {
 			c.going = true
 		}
+	}
+	if r := c.reading; r != nil && (o.Do == "text" || o.Do == "start" && o.Config != nil && o.Config.Voice) {
+		c.reading = nil
+		if o.Do == "text" && *r >= usagePause {
+			o.Reason = "usage" // or they were said before the pause came
+		}
+		defer c.take(*r)
 	}
 	if c.early != nil {
 		c.early = append(c.early, o)
@@ -294,12 +311,17 @@ func (c *Client) read(p *Process) {
 	}
 }
 
-// session clears the View for a new session, with mu held.
+// session clears the View for a new session, with mu held. What goes on
+// beside one connected ahead goes on: it is likely this one, and another
+// brings an offer of its own.
 func (c *Client) session() {
-	c.done()
 	c.going = false
 	v := &c.view
+	was := *v
 	*v = View{Seq: v.Seq, State: Connecting, Used: -1, Displays: v.Displays, Grants: v.Grants}
+	if c.over != nil {
+		v.Account = was.Account
+	}
 	c.tell()
 }
 
@@ -309,6 +331,7 @@ func (c *Client) done() {
 		c.over()
 		c.over = nil
 	}
+	c.reading = nil
 }
 
 // tell says the View changed, with mu held.
@@ -344,8 +367,15 @@ func (c *Client) note(p *Process, n Note) {
 	switch n.Note {
 	case "status":
 		v.Displays, v.Grants = n.Displays, n.Grants
+	case "ahead": // it ended, and nobody had asked for it
+		if n.Error != "" {
+			log.Println("skydive: connecting ahead:", n.Reason, n.Error)
+		}
+		if !c.view.Live() { // it wasn't asked for meanwhile
+			c.done()
+		}
+		return
 	case "offer":
-		c.early = nil
 		c.done()
 		ctx, over := context.WithCancel(context.Background())
 		c.over = over
@@ -357,6 +387,9 @@ func (c *Client) note(p *Process, n Note) {
 				return
 			}
 			c.early = nil
+		}
+		if n.State == Ready || n.State == Working {
+			c.early = nil // it has its picture
 		}
 		if n.State != Reviewing {
 			v.reviewTo = time.Time{}
@@ -440,9 +473,18 @@ func (c *Client) order(o Order) {
 func (c *Client) used(p *Process, used float64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.proc != p || !c.view.Live() {
+	if c.proc != p {
 		return
 	}
+	if !c.view.Live() {
+		c.reading = &used
+		return
+	}
+	c.take(used)
+}
+
+// take is used with mu held.
+func (c *Client) take(used float64) {
 	v := &c.view
 	was := v.Used
 	v.Used = used

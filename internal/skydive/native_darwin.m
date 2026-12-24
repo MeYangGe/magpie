@@ -13,6 +13,7 @@
 
 // Go's side (native_darwin.go)
 extern void sdGoVideo(void *data, int len, int key, double at);
+extern int sdGoWatched(void);
 extern void sdGoFrame(void *px, int stride, int w, int h);
 extern void sdGoAudio(void *data, int len, double at);
 extern void sdGoUser(int kind, double x, double y, int code, uint64_t flags);
@@ -110,6 +111,11 @@ int sdDisplays(sdDisplay *out, int max) {
 			d->id = ids[i];
 			d->x = b.origin.x; d->y = b.origin.y; d->w = b.size.width; d->h = b.size.height;
 			d->main = CGDisplayIsMain(ids[i]);
+			if (@available(macOS 14.0, *)) {
+				CGDisplayModeRef m = CGDisplayCopyDisplayMode(ids[i]);
+				if (m && CGDisplayModeGetWidth(m)) d->pixels = (double)CGDisplayModeGetPixelWidth(m) / CGDisplayModeGetWidth(m);
+				if (m) CGDisplayModeRelease(m);
+			}
 			strlcpy(d->name, names[@(ids[i])].UTF8String ?: "", sizeof d->name);
 		}
 	});
@@ -125,43 +131,79 @@ static double unixAt(CMTime t) {
 	return unixNow() - CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), t));
 }
 
-static void encoded(void *ref, void *frame, OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef buf) {
-	if (status != noErr || !buf || !CMSampleBufferDataIsReady(buf)) return;
-	@autoreleasepool {
-		CFArrayRef att = CMSampleBufferGetSampleAttachmentsArray(buf, false);
-		BOOL key = YES;
-		if (att && CFArrayGetCount(att))
-			key = !CFDictionaryContainsKey(CFArrayGetValueAtIndex(att, 0), kCMSampleAttachmentKey_NotSync);
-		static const uint8_t start[4] = {0, 0, 0, 1};
-		NSMutableData *out = [NSMutableData data];
-		if (key) {
-			CMFormatDescriptionRef f = CMSampleBufferGetFormatDescription(buf);
-			size_t n = 0;
-			CMVideoFormatDescriptionGetH264ParameterSetAtIndex(f, 0, NULL, NULL, &n, NULL);
-			for (size_t i = 0; i < n; i++) {
-				const uint8_t *p; size_t len;
-				if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(f, i, &p, &len, NULL, NULL) == noErr) {
-					[out appendBytes:start length:4];
-					[out appendBytes:p length:len];
-				}
+// annexB is an encoded picture as the link sends it, nil for none; key says
+// whether it can be read by itself
+static NSData *annexB(CMSampleBufferRef buf, BOOL *key) {
+	if (!buf || !CMSampleBufferDataIsReady(buf)) return nil;
+	CFArrayRef att = CMSampleBufferGetSampleAttachmentsArray(buf, false);
+	*key = YES;
+	if (att && CFArrayGetCount(att))
+		*key = !CFDictionaryContainsKey(CFArrayGetValueAtIndex(att, 0), kCMSampleAttachmentKey_NotSync);
+	static const uint8_t start[4] = {0, 0, 0, 1};
+	NSMutableData *out = [NSMutableData data];
+	if (*key) {
+		CMFormatDescriptionRef f = CMSampleBufferGetFormatDescription(buf);
+		size_t n = 0;
+		CMVideoFormatDescriptionGetH264ParameterSetAtIndex(f, 0, NULL, NULL, &n, NULL);
+		for (size_t i = 0; i < n; i++) {
+			const uint8_t *p; size_t len;
+			if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(f, i, &p, &len, NULL, NULL) == noErr) {
+				[out appendBytes:start length:4];
+				[out appendBytes:p length:len];
 			}
 		}
-		CMBlockBufferRef block = CMSampleBufferGetDataBuffer(buf);
-		size_t total = CMBlockBufferGetDataLength(block);
-		NSMutableData *raw = [NSMutableData dataWithLength:total];
-		if (CMBlockBufferCopyDataBytes(block, 0, total, raw.mutableBytes) != noErr) return;
-		const uint8_t *p = raw.bytes;
-		for (size_t at = 0; at + 4 <= total;) {
-			uint32_t len = (uint32_t)p[at] << 24 | p[at + 1] << 16 | p[at + 2] << 8 | p[at + 3];
-			at += 4;
-			if (len > total - at) return;
-			[out appendBytes:start length:4];
-			[out appendBytes:p + at length:len];
-			at += len;
-		}
-		CMTime pts = CMSampleBufferGetPresentationTimeStamp(buf);
-		sdGoVideo((void *)out.bytes, (int)out.length, key, unixAt(pts));
 	}
+	CMBlockBufferRef block = CMSampleBufferGetDataBuffer(buf);
+	size_t total = CMBlockBufferGetDataLength(block);
+	NSMutableData *raw = [NSMutableData dataWithLength:total];
+	if (CMBlockBufferCopyDataBytes(block, 0, total, raw.mutableBytes) != noErr) return nil;
+	const uint8_t *p = raw.bytes;
+	for (size_t at = 0; at + 4 <= total;) {
+		uint32_t len = (uint32_t)p[at] << 24 | p[at + 1] << 16 | p[at + 2] << 8 | p[at + 3];
+		at += 4;
+		if (len > total - at) return nil;
+		[out appendBytes:start length:4];
+		[out appendBytes:p + at length:len];
+		at += len;
+	}
+	return out;
+}
+
+static void encoded(void *ref, void *frame, OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef buf) {
+	if (status != noErr) return;
+	@autoreleasepool {
+		BOOL key = NO;
+		NSData *out = annexB(buf, &key);
+		if (out) sdGoVideo((void *)out.bytes, (int)out.length, key, unixAt(CMSampleBufferGetPresentationTimeStamp(buf)));
+	}
+}
+
+// baseline is the kind of H.264 the offer names
+static void baseline(VTCompressionSessionRef enc) {
+	if (VTSessionSetProperty(enc, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel) != noErr)
+		VTSessionSetProperty(enc, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel);
+}
+
+// whole encodes one picture by itself, nil for none
+static NSData *whole(CVPixelBufferRef px) {
+	int w = (int)CVPixelBufferGetWidth(px), h = (int)CVPixelBufferGetHeight(px);
+	VTCompressionSessionRef enc = NULL;
+	if (VTCompressionSessionCreate(NULL, w, h, kCMVideoCodecType_H264, NULL, NULL, NULL, NULL, NULL, &enc) != noErr) return nil;
+	VTSessionSetProperty(enc, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+	VTSessionSetProperty(enc, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
+	baseline(enc);
+	VTSessionSetProperty(enc, kVTCompressionPropertyKey_Quality, (__bridge CFTypeRef)@0.8);
+	__block NSData *out = nil;
+	NSDictionary *o = @{(__bridge id)kVTEncodeFrameOptionKey_ForceKeyFrame : @YES};
+	OSStatus s = VTCompressionSessionEncodeFrameWithOutputHandler(enc, px, CMTimeMake(0, 1), kCMTimeInvalid, (__bridge CFDictionaryRef)o, NULL, ^(OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef buf) {
+		BOOL key = NO;
+		NSData *d = status == noErr ? annexB(buf, &key) : nil;
+		if (key) out = d;
+	});
+	if (s == noErr) VTCompressionSessionCompleteFrames(enc, kCMTimeInvalid); // until it was called
+	VTCompressionSessionInvalidate(enc);
+	CFRelease(enc);
+	return out;
 }
 
 API_AVAILABLE(macos(12.3))
@@ -170,6 +212,7 @@ API_AVAILABLE(macos(12.3))
 	dispatch_queue_t q;
 	SCStream *stream;
 	SCDisplay *display;
+	SCContentFilter *filter; // what is taken of it now
 	VTCompressionSessionRef enc;
 	CVPixelBufferRef last;
 	dispatch_source_t still;
@@ -194,8 +237,7 @@ API_AVAILABLE(macos(12.3))
 	if (s != noErr) return [NSString stringWithFormat:@"the video encoder didn't open (%d)", (int)s];
 	VTSessionSetProperty(enc, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
 	VTSessionSetProperty(enc, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
-	if (VTSessionSetProperty(enc, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel) != noErr)
-		VTSessionSetProperty(enc, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel);
+	baseline(enc);
 	VTSessionSetProperty(enc, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFTypeRef)@(fps));
 	VTSessionSetProperty(enc, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, (__bridge CFTypeRef)@10);
 	VTSessionSetProperty(enc, kVTCompressionPropertyKey_MaxFrameDelayCount, (__bridge CFTypeRef)@0);
@@ -214,6 +256,7 @@ API_AVAILABLE(macos(12.3))
 - (void)encode:(CVPixelBufferRef)px at:(CMTime)t {
 	if (stopped) return;
 	if (CMTIME_IS_VALID(sent) && CMTimeCompare(t, sent) <= 0) return;
+	if (enc && !sdGoWatched()) return;
 	sent = t;
 	if (!enc) { // pictures are asked for one by one: that there is one is told
 		if (atomic_exchange(&wantKey, 0)) sdGoVideo(NULL, 0, 1, unixAt(t));
@@ -327,7 +370,8 @@ char *sdCaptureStart(uint32_t display, int w, int h, int fps, int bitrate, const
 			// the picture fills its size exactly, or every click is off by
 			// the bars
 			if (@available(macOS 14.0, *)) cfg.preservesAspectRatio = NO;
-			me->stream = [[SCStream alloc] initWithFilter:filterFor(c, me->display, hides) configuration:cfg delegate:me];
+			me->filter = filterFor(c, me->display, hides);
+			me->stream = [[SCStream alloc] initWithFilter:me->filter configuration:cfg delegate:me];
 			NSError *add = nil;
 			if (![me->stream addStreamOutput:me type:SCStreamOutputTypeScreen sampleHandlerQueue:me->q error:&add]) {
 				why = add.localizedDescription ?: @"no screen output";
@@ -390,7 +434,14 @@ void sdCaptureStop(void) {
 void sdCaptureKeyframe(void) {
 	if (@available(macOS 12.3, *)) {
 		SDScreen *s = current();
-		if (s) atomic_store(&s->wantKey, 1);
+		if (!s) return;
+		atomic_store(&s->wantKey, 1);
+		// at once after a time without any: what the user typed waits for it
+		dispatch_async(s->q, ^{
+			if (!s->enc || !s->last || !atomic_load(&s->wantKey)) return;
+			CMTime now = CMClockGetTime(CMClockGetHostTimeClock());
+			if (!CMTIME_IS_VALID(s->sent) || CMTimeGetSeconds(CMTimeSubtract(now, s->sent)) > .1) [s encode:s->last at:now];
+		});
 	}
 }
 
@@ -418,13 +469,66 @@ void *sdCaptureStill(int *n, double *at) {
 	return out;
 }
 
+void *sdCaptureInspect(int w, int h, int *n, double *at, char **why) {
+	NSString *no = @"needs macOS 14 or later";
+	if (@available(macOS 14.0, *)) @autoreleasepool {
+		SDScreen *s = current();
+		__block SCContentFilter *f = nil;
+		if (s) dispatch_sync(s->q, ^{ if (!s->stopped) f = s->filter; });
+		if (!f) {
+			*why = say(@"the screen isn't being taken");
+			return NULL;
+		}
+		SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+		cfg.width = w;
+		cfg.height = h;
+		cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+		cfg.showsCursor = YES;
+		cfg.preservesAspectRatio = NO; // as the video's
+		cfg.captureResolution = SCCaptureResolutionBest;
+		__block NSData *pic = nil;
+		__block NSString *err = nil;
+		__block double when = 0;
+		dispatch_semaphore_t done = dispatch_semaphore_create(0);
+		[SCScreenshotManager captureSampleBufferWithFilter:f configuration:cfg completionHandler:^(CMSampleBufferRef buf, NSError *e) {
+			CVPixelBufferRef px = buf ? CMSampleBufferGetImageBuffer(buf) : NULL;
+			double now = unixNow();
+			if (px) {
+				CMTime t = CMSampleBufferGetPresentationTimeStamp(buf);
+				double seen = CMTIME_IS_NUMERIC(t) ? unixAt(t) : 0;
+				when = seen > now - 2 && seen <= now ? seen : now;
+				pic = whole(px);
+			}
+			if (!pic.length) err = e.localizedDescription ?: @"the screen gave no picture";
+			dispatch_semaphore_signal(done);
+		}];
+		if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC))) {
+			*why = say(@"the screen didn't answer in 2 seconds");
+			return NULL;
+		}
+		void *out = pic.length ? malloc(pic.length) : NULL;
+		if (out) {
+			memcpy(out, pic.bytes, pic.length);
+			*n = (int)pic.length;
+			*at = when;
+			return out;
+		}
+		no = err ?: @"no room for the picture";
+	}
+	*why = say(no);
+	return NULL;
+}
+
 void sdCaptureHide(const uint32_t *hide, int hidden) {
 	if (@available(macOS 12.3, *)) {
 		SDScreen *s = current();
 		if (!s) return;
 		NSSet *hides = idSet(hide, hidden);
 		[SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO completionHandler:^(SCShareableContent *c, NSError *e) {
-			if (c) [s->stream updateContentFilter:filterFor(c, s->display, hides) completionHandler:^(NSError *e) {}];
+			if (!c) return;
+			SCContentFilter *f = filterFor(c, s->display, hides);
+			dispatch_async(s->q, ^{ s->filter = f; });
+			[s->stream updateContentFilter:f completionHandler:^(NSError *e) {}];
 		}];
 	}
 }
@@ -772,24 +876,54 @@ void sdType(const uint16_t *s, int n) {
 	}
 }
 
-int sdKeyFor(uint32_t ch) {
-	__block int found = -1;
+// the one character a key gives with those of Carbon's modifiers, 0 for none
+static UniChar typed(const UCKeyboardLayout *l, uint16_t code, UInt32 mods) {
+	UInt32 dead = 0;
+	UniChar out[4];
+	UniCharCount n = 0;
+	OSStatus st = UCKeyTranslate(l, code, kUCKeyActionDown, mods >> 8, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4, &n, out);
+	return st == noErr && n == 1 ? out[0] : 0;
+}
+
+// whether a shortcut with Cmd reads the key as Q
+static int cmdQ(const UCKeyboardLayout *l, uint16_t code) {
+	UniChar bare = typed(l, code, cmdKey), shifted = typed(l, code, cmdKey | shiftKey);
+	return bare == 'q' || bare == 'Q' || shifted == 'q' || shifted == 'Q';
+}
+
+int sdCmdQ(uint16_t code) {
+	__block int is = 0;
+	onMain(^{
+		TISInputSourceRef src = TISCopyCurrentKeyboardLayoutInputSource();
+		if (!src) return;
+		CFDataRef data = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData);
+		if (data) is = cmdQ((const UCKeyboardLayout *)CFDataGetBytePtr(data), code);
+		CFRelease(src);
+	});
+	return is;
+}
+
+// the key a character is on, and whether with Shift: without comes first
+int sdKeyFor(uint32_t ch, int *shift) {
+	__block int found = -1, with = 0;
 	onMain(^{
 		TISInputSourceRef src = TISCopyCurrentKeyboardLayoutInputSource();
 		if (!src) return;
 		CFDataRef data = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData);
 		if (data) {
 			const UCKeyboardLayout *l = (const UCKeyboardLayout *)CFDataGetBytePtr(data);
-			for (uint16_t code = 0; code < 128 && found < 0; code++) {
+			for (int i = 0; i < 256 && found < 0; i++) {
+				uint16_t code = i % 128;
 				if (code >= 65 && code <= 92 && code != 0) continue; // the keypad's
-				UInt32 dead = 0;
-				UniChar out[4];
-				UniCharCount n = 0;
-				if (UCKeyTranslate(l, code, kUCKeyActionDown, 0, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4, &n, out) == noErr && n == 1 && out[0] == ch) found = code;
+				if (ch && typed(l, code, i < 128 ? 0 : shiftKey) == ch) {
+					found = code;
+					with = i >= 128;
+				}
 			}
 		}
 		CFRelease(src);
 	});
+	*shift = with;
 	return found;
 }
 

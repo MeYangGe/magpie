@@ -4,6 +4,7 @@ typedef struct {
 	uint32_t id;
 	double x, y, w, h;
 	int main;
+	double pixels; // of its own to a point, 0 when sdCaptureInspect can't
 	char name[128];
 } sdDisplay;
 
@@ -25,6 +26,10 @@ void sdCaptureHide(const uint32_t *hide, int hidden);
 // screen was seen to be like that
 void *sdCaptureStill(int *n, double *at);
 
+// one picture of the display being taken, w by h, by its own pixels: a whole
+// one of H.264 (Annex B), to be freed; NULL for none, with why, to be freed too
+void *sdCaptureInspect(int w, int h, int *n, double *at, char **why);
+
 char *sdMicStart(void);
 void sdMicStop(void);
 
@@ -36,7 +41,8 @@ void sdScroll(double dx, double dy, uint64_t flags);
 void sdKey(uint16_t code, int down, uint64_t flags, int modifier);
 void sdType(const uint16_t *s, int n);
 void sdLetGo(void);
-int sdKeyFor(uint32_t ch);
+int sdKeyFor(uint32_t ch, int *shift);
+int sdCmdQ(uint16_t code);
 void sdPlainKeyboard(int on);
 int sdOverWindow(double x, double y, const uint32_t *ids, int n);
 

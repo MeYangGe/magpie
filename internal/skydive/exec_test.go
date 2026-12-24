@@ -21,6 +21,7 @@ type desk struct {
 	down  map[string]bool
 	// layout is the keyboard's, the US one for what it lacks
 	layout map[rune]uint16
+	cmdQ   uint16 // the key that is Q with Cmd held, where layout's isn't
 	stuck  uint16 // a key that can't be pressed
 	jammed bool   // no button can
 
@@ -91,10 +92,11 @@ func (d *desk) Key(k Key, down bool, m Mod) error {
 	return d.add("%d%s%s", k.Code, sign(down), strings.Join(m.Names(), ""))
 }
 func (d *desk) Type(s string) error { return d.add("type(%s)", s) }
-func (d *desk) Layout(r rune) (uint16, bool) {
+func (d *desk) Layout(r rune) (uint16, bool, bool) {
 	c, ok := d.layout[r]
-	return c, ok
+	return c, false, ok
 }
+func (d *desk) CmdQ(code uint16) bool         { return d.cmdQ != 0 && d.cmdQ == code }
 func (d *desk) Draw(c Command, _ Frame) error { return d.add("draw(%s)", c.Kind()) }
 func (d *desk) ClearDrawings()                { _ = d.add("cleared") }
 
@@ -114,7 +116,7 @@ func command(t *testing.T, raw string) Update {
 // executor is one whose waits take no time; its clock goes on by them.
 func executor(d *desk) *Executor {
 	now := time.Unix(1_800_000_000, 0)
-	return &Executor{Desk: d, Frame: func() Frame { return FrameFor(Rect{0, 0, 1920, 1080}) },
+	return &Executor{Desk: d, Frame: func(time.Time) Frame { return FrameFor(Rect{0, 0, 1920, 1080}) },
 		now: func() time.Time { return now },
 		sleep: func(ctx context.Context, w time.Duration) error {
 			now = now.Add(w)
@@ -133,6 +135,8 @@ func TestExecutor(t *testing.T) {
 		{"a character is text", `{"type":"press","character":"é"}`, "type(é)", ""},
 		{"a shortcut", `{"type":"hotkey","name":"cmd+shift+4"}`, "55+cmd 56+cmdshift 21+cmdshift 21-cmdshift 56-cmd 55-", ""},
 		{"a shortcut as a key", `{"type":"press","key":"cmd+c"}`, "55+cmd 8+cmd 8-cmd 55-", ""},
+		{"a character with Shift", `{"type":"press","key":"cmd++"}`, "55+cmd 56+cmdshift 24+cmdshift 24-cmdshift 56-cmd 55-", ""},
+		{"that alone", `{"type":"press","key":"?"}`, "56+shift 44+shift 44-shift 56-", ""},
 		{"locking the Mac", `{"type":"hotkey","name":"ctrl+cmd+q"}`, "", "unsupported_hotkey"},
 		{"logging out", `{"type":"hotkey","keys":["cmd","shift","q"]}`, "", "unsupported_hotkey"},
 		{"no such key", `{"type":"press","key":"hyperspace"}`, "", "unsupported_key"},
@@ -152,6 +156,30 @@ func TestExecutor(t *testing.T) {
 				t.Errorf("still held: %v", d.down)
 			}
 		})
+	}
+}
+
+// The model zooms in by holding Cmd and pressing the character it wants.
+func TestShiftedCharacterWithAModifierHeld(t *testing.T) {
+	d := &desk{}
+	e := executor(d)
+	for _, c := range []struct{ raw, want string }{
+		{`{"type":"computer.hold","key":"cmd"}`, "55+cmd"},
+		{`{"type":"computer.press","character":"+"}`, "56+cmdshift 24+cmdshift 24-cmdshift 56-cmd"},
+		{`{"type":"computer.press","character":"="}`, "24+cmd 24-cmd"},
+		{`{"type":"computer.hold","key":"+"}`, "24+cmd"},
+		{`{"type":"computer.release","key":"+"}`, "24-cmd"},
+		{`{"type":"computer.release"}`, "55-"},
+	} {
+		if err := e.Run(context.Background(), command(t, c.raw)); err != nil {
+			t.Fatalf("%s: %v", c.raw, err)
+		}
+		if got := d.take(); got != c.want {
+			t.Errorf("%s did %q, want %q", c.raw, got, c.want)
+		}
+	}
+	if d.held() != 0 {
+		t.Errorf("still held: %v", d.down)
 	}
 }
 
@@ -175,6 +203,42 @@ func deniedInParts(t *testing.T, d *desk) {
 		if err := e.Run(context.Background(), command(t, raw)); code(err) != "unsupported_hotkey" {
 			t.Errorf("%s: %v, %q", raw, err, d.take())
 		}
+	}
+}
+
+// "Dvorak – QWERTY ⌘" has ' on the key that is Q while Cmd is held: asked
+// for by the character it types, that key logs out all the same.
+func TestDeniedWhereCmdMovesTheLetters(t *testing.T) {
+	dvorak := func() *desk { return &desk{layout: map[rune]uint16{'q': 7, '\'': 12, 'a': 0}, cmdQ: 12} }
+	for _, raw := range []string{
+		`{"type":"hotkey","name":"cmd+shift+'"}`,
+		`{"type":"hotkey","name":"ctrl+cmd+'"}`,
+		`{"type":"hotkey","keys":["cmd","shift","option","'"]}`,
+		`{"type":"press","key":"cmd+shift+'"}`,
+		`{"type":"hotkey","name":"cmd+shift+q"}`,
+	} {
+		d := dvorak()
+		if err := executor(d).Run(context.Background(), command(t, raw)); code(err) != "unsupported_hotkey" || d.take() != "" {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+	d := dvorak()
+	e := executor(d)
+	for _, raw := range []string{`{"type":"hold","key":"cmd"}`, `{"type":"hold","key":"shift"}`} {
+		if err := e.Run(context.Background(), command(t, raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.take()
+	for _, raw := range []string{`{"type":"press","key":"'"}`, `{"type":"press","character":"'"}`, `{"type":"hold","key":"'"}`} {
+		if err := e.Run(context.Background(), command(t, raw)); code(err) != "unsupported_hotkey" || d.take() != "" {
+			t.Errorf("held in parts, %s: %v", raw, err)
+		}
+	}
+	// the other keys are pressed as before
+	d = dvorak()
+	if err := executor(d).Run(context.Background(), command(t, `{"type":"hotkey","name":"cmd+shift+a"}`)); err != nil || !strings.Contains(d.take(), "0+cmdshift") {
+		t.Errorf("cmd+shift+a: %v", err)
 	}
 }
 
@@ -255,7 +319,7 @@ func TestStoppedMidway(t *testing.T) {
 		e := executor(d)
 		ctx, stop := context.WithCancel(context.Background())
 		e.sleep = func(ctx context.Context, _ time.Duration) error { stop(); return ctx.Err() }
-		if err := e.Run(ctx, command(t, raw)); code(err) != "execution_failed" {
+		if err := e.Run(ctx, command(t, raw)); code(err) != "user_input" {
 			t.Errorf("%s: %v", raw, err)
 		}
 		if d.held() != 0 {
