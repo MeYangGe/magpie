@@ -63,6 +63,8 @@ static void skydiveYield(void *win) {
 	[w orderFrontRegardless];
 }
 
+static void skydiveThrough(void *win, int on) { ((NSWindow *)win).ignoresMouseEvents = on != 0; }
+
 // Whether macOS itself answers mods and the space bar: Control and Space
 // changes the input source where there are several.
 static int skydiveSpaceHeld(unsigned int mods) {
@@ -82,6 +84,7 @@ static unsigned int skydiveControl(void) { return controlKey; }
 import "C"
 
 import (
+	"fmt"
 	"log"
 	"sync"
 
@@ -121,6 +124,20 @@ type skydiveHost struct {
 func (h *host) startSkydive(before int) {
 	skydiveKeyHeld = func(s string) bool {
 		return s == "Ctrl+Space" && C.skydiveSpaceHeld(C.skydiveControl()) != 0
+	}
+	skydiveThrough = func(on bool) {
+		application.InvokeAsync(func() {
+			if w := h.sky.win; w != nil && w.NativeWindow() != nil {
+				C.skydiveThrough(w.NativeWindow(), C.int(boolInt(on)))
+			}
+		})
+	}
+	skydiveLoud = func(level float64) {
+		application.InvokeAsync(func() {
+			if w := h.sky.win; w != nil && windowOpen(w) {
+				w.ExecJS(fmt.Sprintf(`window.skydiveLoud && window.skydiveLoud(%g)`, level))
+			}
+		})
 	}
 	h.app.OnShutdown(theSkydive.close)
 	go func() {

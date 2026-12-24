@@ -496,7 +496,9 @@ be given more than once, for any of them. The token line ends with the
 calls' `cache hit` rate, worked out as the API's `cache_hit_rate` is
 (below). While magpie can't read its usage log, or an archived part of it,
 the command prints what it could read, then says which file it is and that
-calls may be missing, and exits with an error (#11204).
+calls may be missing, and exits with an error (#11204). With nothing read
+it prints that error alone, `--csv` too: no header, which would be a file
+of no calls.
 
 `magpie usage` also lists **upstream provider keys** to help check upstream bills.
 Each request records the fingerprint and saved name of the key that actually
@@ -2809,7 +2811,8 @@ each of these groups ordered by the share used.
   cost the same keep their order, and one with no known price goes after
   every priced one. For a schedule of your own instead, a rule with a
   time window sends a member first at its hours, and a Pause rule leaves
-  one out at its hours. The Routing page says why the first went first:
+  one out at its hours, or only once it has used so many tokens in them
+  (`after=100m`). The Routing page says why the first went first:
   "costs least on Ollama now — $0.150 in, $0.600 out a million tokens".
 - **Free quota by expiry** (routing groups only): the accounts on a free
   plan, or whose model costs nothing there, go first, the one whose free
@@ -3493,9 +3496,10 @@ quicker to find, and one no longer kept is a 404. `route` is as above, with:
   in it `queued_ms`, `retried_ms`, `own_ms` (magpie's own) and `masking_ms`.
 
 `&redact=1` leaves out who each account and key is and masks emails, phone
-numbers, keys, public IP addresses and the user's name in a path in an
-error, for a report others will read; `magpie route` does so unless it is
-given `--accounts`. A key held to a budget, models or accounts is told its
+numbers, keys, public IP addresses and the user's name in a path, in an
+error, a name or an id alike; `magpie route` does so unless it is given
+`--accounts`. The names of providers, groups and models stay: look it over
+before others read it. A key held to a budget, models or accounts is told its
 own requests' tries, and nothing of the accounts.
 
 To show the one in use without a session, `GET /v1/magpie/quotas` (and
@@ -3732,7 +3736,9 @@ wrong, 1 when something is, and 2 when the running magpie couldn't be asked.
 With no magpie running, that is the problem, and only the usage log is
 checked beside it. Accounts and keys are told by their id, and emails, phone
 numbers, keys, public IP addresses and your name in a path are masked, in
-`--json` as well; `--accounts` names them.
+`--json` as well; `--accounts` names them. Your providers' names and
+addresses are shown, a private relay's or an office host's too: look it over
+before you post it.
 
 A gateway key held to a budget, to some models or to some accounts is told
 none of this magpie's accounts (#1981): `/v1/magpie/quotas`,
@@ -5192,7 +5198,7 @@ magpie use work                 # switch back
 magpie profiles
 magpie rm work
 
-magpie sync                     # refresh the models.dev catalog and every live model list
+magpie sync                     # refresh the models.dev catalog and every live model list; one that isn't read is named with why, and stays as it was; a provider's keys that weren't read are counted
 
 magpie settings                 # every setting the window's Settings saves, its value and default (--json too)
 magpie settings get usageAlert
@@ -5391,6 +5397,12 @@ For S3:
 - `region` defaults to `us-east-1`, or to `auto` on R2.
 - `path-style=yes` puts the bucket in the path, which MinIO and most servers
   you run yourself need.
+- `user-agent=` is an app's name, for a server that takes a key only from the
+  app it was made for, and answers 401 AccessDenied to any other:
+  `user-agent=rclone/v1.71.0` on 中科院数据胶囊 (`s3.cstcloud.cn`) with a key
+  made for Rclone. WebDAV sync has it too, for an app's password
+  (`user-agent=Zotero/8.0`). In Settings it is **User-Agent**, under
+  **Advanced** in the sync form. `user-agent=` alone takes it away.
 - The secret is asked for and saved like the WebDAV password. It is used only
   with the endpoint and access key it was given for.
 - The bucket must already exist.
