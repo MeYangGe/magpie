@@ -28,6 +28,7 @@ type site struct {
 	groups map[string]map[string]any // by id: title, public, version, token, group
 	asked  []string                  // "METHOD path"
 	sorts  []string                  // each list's sort
+	named  []string                  // what the listed groups name beside their members
 	bodies map[string][]byte         // last body by "METHOD path"
 	next   int
 	seen   func(*http.Request) // each request, when set
@@ -124,7 +125,7 @@ func (s *site) serve(w http.ResponseWriter, r *http.Request) {
 		var out []map[string]any
 		for id, g := range s.groups {
 			if g["public"] == true {
-				out = append(out, map[string]any{"id": id, "title": g["title"], "version": g["version"], "members": []string{"a/x"}, "uses": 3})
+				out = append(out, map[string]any{"id": id, "title": g["title"], "version": g["version"], "members": []string{"a/x"}, "match": []string{"custom/*", "*/x", "custom/*"}, "named": s.named, "uses": 3})
 			}
 		}
 		send(200, map[string]any{"groups": out})
@@ -464,6 +465,24 @@ func TestRemovedGroupForgetsWhereItCameFrom(t *testing.T) {
 	}
 }
 
+// A card counts the models this magpie can serve, patterns too: here
+// a/x is myrelay's x, "*/x" takes it, and "custom/*", shared twice, takes nothing.
+func TestListCountsPatterns(t *testing.T) {
+	home(t)
+	newSite(t)
+	ctx := context.Background()
+	if _, err := Publish(ctx, "mine", Meta{Title: "My group", Public: true}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := List(ctx, "top", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Groups) != 1 || g.Groups[0].Here != 2 || g.Groups[0].Of != 3 || len(g.Groups[0].Match) != 2 {
+		t.Fatalf("the market's cards: %+v", g.Groups)
+	}
+}
+
 // The market asks for each sort the site knows (top, hot, liked, new),
 // and for top in place of any other.
 func TestListAsksTheSortsTheSiteKnows(t *testing.T) {
@@ -478,5 +497,26 @@ func TestListAsksTheSortsTheSiteKnows(t *testing.T) {
 	defer s.mu.Unlock()
 	if want := []string{"top", "hot", "liked", "new", "top", "top"}; !slices.Equal(s.sorts, want) {
 		t.Fatalf("asked %v, want %v", s.sorts, want)
+	}
+}
+
+// Counting a page's cards is cut short: groups others shared don't hold up
+// the page, and those not reached show no count.
+func TestListCountsForAWhileOnly(t *testing.T) {
+	home(t)
+	newSite(t)
+	ctx := context.Background()
+	if _, err := Publish(ctx, "mine", Meta{Title: "My group", Public: true}); err != nil {
+		t.Fatal(err)
+	}
+	was := countFor
+	countFor = 0
+	t.Cleanup(func() { countFor = was })
+	g, err := List(ctx, "top", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Groups) != 1 || g.Groups[0].Here != 0 || g.Groups[0].Of != 0 || len(g.Groups[0].Match) != 2 {
+		t.Fatalf("the market's cards: %+v", g.Groups)
 	}
 }
