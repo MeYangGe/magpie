@@ -1252,6 +1252,21 @@ function routingPage(part) {
     return t("Nothing could take {model}.", { model: r.model });
   }
 
+  // a price in words, a media request's by what its model is billed for
+  // (SeatPrice.Unit); "" for a unit not known here
+  const EACH = { image: "{p} an image", megapixel: "{p} a megapixel", second: "{p} a second", minute: "{p} a minute", character: "{p} a million characters", token: "{p} a million tokens" };
+  const priceSays = (p, pid) => p.free ? t("free")
+    : EACH[p.unit] ? t(EACH[p.unit], { p: fmtCost({ cost: p.each }, pid) })
+    : p.unit ? ""
+    : t("{in} in, {out} out a million tokens", { in: fmtCost({ cost: p.input }, pid), out: fmtCost({ cost: p.output }, pid) });
+  // samePrice: two that cost as much; byPrice: whether those that cost
+  // something could be compared: not a media request's of different units
+  // (sameUnit in the gateway)
+  const samePrice = (p, q) => p?.input === q?.input && p?.output === q?.output && p?.unit === q?.unit && p?.each === q?.each;
+  const byPrice = (r, f) => !r.media || !f.price || !!f.price.free || r.order.every((x) => !x.price || x.price.free || x.price.unit === f.price.unit);
+  // a media request's count lately, as it fades (Weighed.calls)
+  const callsSay = (n) => n < .1 ? 0 : Math.max(1, Math.round(n));
+
   // why routing put the first where it did
   function firstWhy(r) {
     const f = r.order[0];
@@ -1259,6 +1274,7 @@ function routingPage(part) {
     const w = who(f);
     if (r.sealedTask && r.leadAccount === f.id) return t("{who} goes first: it answered the parent agent and may be needed to read this encrypted task.", { who: w });
     if (r.compaction && r.order.length === 1) return t("{who} compacted this conversation natively, and only it can read that compaction, so the conversation stays on it: other accounts aren't asked. Start a new conversation to use them.", { who: w });
+    if (r.skydive && r.order.length > 1) return t("{who} goes first: a Skydive session asks the accounts whose plan has Skydive first, Pro before Business and Enterprise, then by routing.", { who: w });
     if (r.order.length === 1) {
       if (f.rest) return t("{who} is the only one, so it's tried though it is resting.", { who: w });
       return f.kind === "account" ? t("{who} is the only account on for {model} — nothing to choose between.", { who: w, model: wentOn(r) })
@@ -1316,9 +1332,12 @@ function routingPage(part) {
           || t("Free, then cheapest: {who}'s free quota is lost soonest, in {d}, so it's spent first.", { who: w, d: dur(left) });
         if (f.free) return restedTo(t("it has free quota left, so it's spent before any paid one."))
           || t("Free, then cheapest: {who} has free quota left, so it's spent before any paid one.", { who: w });
+        if (!byPrice(r, f)) return left > 0
+          ? t("Free, then cheapest: no free one has quota left and the prices are in different units, so {who}, whose quota is lost soonest, in {d}, is next.", { who: w, d: dur(left) })
+          : t("Free, then cheapest: no free one has quota left and the prices are in different units, so they keep the listed order: {who} first.", { who: w });
         if (!p) return t("Free, then cheapest: no free one has quota left, and no price is known for {model} on {who}, so it goes after every one that has a price.", { model: f.model, who: w });
-        const price = t("{in} in, {out} out a million tokens", { in: fmtCost({ cost: p.input }, f.provider), out: fmtCost({ cost: p.output }, f.provider) });
-        if (left > 0 && peers.some((x) => !x.free && x.price?.input === p.input && x.price?.output === p.output))
+        const price = priceSays(p, f.provider);
+        if (left > 0 && peers.some((x) => !x.free && samePrice(x.price, p)))
           return restedTo(t("it costs least now — {price} — and of those that cost as much its quota is lost soonest, in {d}.", { price, d: dur(left) }))
             || t("Free, then cheapest: no free one has quota left; {model} costs least on {who} now — {price} — and of those that cost as much its quota is lost soonest, in {d}.", { model: f.model, who: w, price, d: dur(left) });
         return restedTo(t("it costs least now — {price}.", { price }))
@@ -1334,8 +1353,10 @@ function routingPage(part) {
         // Cheapest first (routes.Cheapest): its price now, as the gateway
         // read it for this request (Weighed.price)
         const p = f.price;
+        if (!byPrice(r, f)) return restedTo(t("the others go in their order."))
+          || t("Cheapest first: the prices are in different units, so they keep the listed order: {who} first.", { who: w });
         if (p) {
-          const price = t("{in} in, {out} out a million tokens", { in: fmtCost({ cost: p.input }, f.provider), out: fmtCost({ cost: p.output }, f.provider) });
+          const price = priceSays(p, f.provider);
           if (p.peak) return restedTo(t("it costs least now, even at its peak price — {price}.", { price }))
             || t("Cheapest first: {model} costs least on {who} now, even at its peak price — {price}.", { model: f.model, who: w, price });
           return restedTo(t("it costs least now — {price}.", { price }))
@@ -1346,6 +1367,8 @@ function routingPage(part) {
       case "fast": {
         // Speed first (routes.Fastest): its time to the first token and
         // pace lately, as the gateway measured them (Weighed.lateTtft)
+        if (r.media) return restedTo(t("the others go in their order."))
+          || t("Speed first: these models' speed isn't measured, so they keep the listed order: {who} first.", { who: w });
         if (f.lateTtft) {
           const secs = (f.lateTtft / 1000).toFixed(1);
           const pace = f.lateTps ? t("first token in {s}s, {n} tokens a second", { s: secs, n: Math.round(f.lateTps) })
@@ -1360,6 +1383,7 @@ function routingPage(part) {
       case "usage":
         if (f.balance != null) return walletWhy(r, f) || t("{who} goes first.", { who: w });
         if (f.known) return t("Least used first: {who} has the most of its allowance left — {n} used.", { who: w, n: pct(f.used) });
+        if (f.calls != null && !someKnown) return t("Least used first: {who} took the fewest requests lately — {n}.", { who: w, n: callsSay(f.calls) });
         if (f.kind === "key" && !someKnown) return t("Least used first: {who} served the fewest tokens lately — {n}.", { who: w, n: tokens(f.tokens || 0) });
         return t("Least used first: {who} goes first.", { who: w });
       case "pace":
@@ -1438,7 +1462,7 @@ function routingPage(part) {
     // the row's own seat: two members on one account (a model each) are
     // two rows of one id
     const f = r.order[0], x = r.order.find((y) => seat(y) === seat(w)) || r.order.find((y) => y.id === w.id);
-    if (!f || !x || x === f || f.rest || f.fallback || x.fallback) return null;
+    if (!f || !x || x === f || f.rest || f.fallback || x.fallback || r.skydive) return null;
     const kept = ["session", "turn", "cache"].includes(r.affinity?.why) ? "kept" : null;
     if (r.group && x.routing && x.routing !== placeRouting(r, x) && oneMember(r, x, f)) return r.sealedTask ? kept : kept || "own";
     if (x.routing || !x.known || group(x) !== "fine") return null;
@@ -2495,6 +2519,30 @@ function routingPage(part) {
   let rp = null;            // a replay playing: see replay
   let day = "", days = [], past = [], pastCut = false; // a kept day looked at ("" for live), the days kept, its routes
   let tallies = null; // today's counts per account or key, from the history read (#3351); live only
+  // the providers there are now, by their ids and the ids they had before
+  // a rename, from the same read; null when it didn't say
+  let provsNow = null;
+  const provsNowOf = (x) => {
+    if (!x) return null;
+    const by = new Map(), all = Object.entries(x).map(([id, p]) => ({ id, name: p.name || id, was: p.was || [], accounts: new Set(p.accounts || []) }));
+    for (const p of all) for (const id of p.was) by.set(id, p);
+    for (const p of all) by.set(p.id, p); // an id in use is its provider's, whoever had it before
+    return by;
+  };
+  // asNow is an account, a key or a provider a request weighed as there is
+  // one now: null once it is deleted, under the provider's id and name of
+  // today once that is renamed (#5895, cxzlw on Discord). A day looked at
+  // keeps who it had. Only what a provider of the user's was weighed with
+  // is judged: a search API's key, or Codex's own sign-in, is in no list
+  // and says no accountId.
+  function asNow(w) {
+    if (day || !provsNow || w.provider === "magpie" || ownOf(w) !== w.provider) return w;
+    const p = provsNow.get(w.provider);
+    if (!p) return w.accountId || w.kind === "provider" ? null : w;
+    if (w.accountId && w.kind !== "provider" && p.accounts.size && !p.accounts.has(w.accountId)) return null;
+    if (p.id === w.provider && p.name === w.name) return w;
+    return { ...w, id: w.id.startsWith(w.provider) ? p.id + w.id.slice(w.provider.length) : w.id, provider: p.id, name: p.name };
+  }
   const src = () => rp ? rp.routes : routes; // the routes the stage plays from
   // LINGER is how long an agent's last request on a route stays on the
   // stage once it ends. Agents send the next request of a turn as soon as
@@ -6022,7 +6070,7 @@ function routingPage(part) {
       days = res.days || [];
       noteAccounts(res.routes);
       if (d && d === day) { past = (res.routes || []).map(whole); pastCut = !!res.cut; }
-      else if (!d) { tallies = res.tallies || null; actsFold = { rs: [], by: null }; } // the fold memo holds the pre-tallies list: drop it, the next fold seeds from the day (#3351)
+      else if (!d) { tallies = res.tallies || null; provsNow = provsNowOf(res.serves); actsFold = { rs: [], by: null }; } // the fold memo holds the pre-tallies list: drop it, the next fold seeds from the day (#3351)
     } catch {}
     renderHist(); // shown once there are days, though none are live
   }
@@ -7283,12 +7331,27 @@ function routingPage(part) {
     // picked, counts its own list as before.
     const seed = !day && !purpose.length && tallies && Object.keys(tallies).length ? tallies : null;
     if (seed) for (const [k, x] of Object.entries(seed)) {
-      by.set(k, { w: x, tried: x.tried, ok: x.ok, fails: { ...x.fails }, last: x.last || 0, authAt: x.authAt || 0,
+      const w = asNow(x);
+      if (!w) continue;
+      // its provider renamed today, its counts under both ids are its own
+      const key = w === x ? k : keyOf(w), a = by.get(key);
+      if (a) {
+        a.tried += x.tried; a.ok += x.ok;
+        for (const [f, n] of Object.entries(x.fails || {})) a.fails[f] = (a.fails[f] || 0) + n;
+        for (const m of x.models || []) a.models.add(m);
+        a.last = Math.max(a.last, x.last || 0); a.authAt = Math.max(a.authAt, x.authAt || 0);
+        if ((x.restAt || 0) > a.restAt) { a.rest = x.rest || null; a.restAt = x.restAt; }
+        if (w === x) a.w = w;
+        continue;
+      }
+      by.set(key, { w, tried: x.tried, ok: x.ok, fails: { ...x.fails }, last: x.last || 0, authAt: x.authAt || 0,
         rest: x.rest || null, restAt: x.restAt || 0, seen: 0, pos: 0, at: 0, models: new Set(x.models || []), mrests: new Map() });
     }
     for (const r of [...rs].reverse()) { // oldest first, so the latest wins
       const candidates = new Map();
-      r.order.forEach((w, i) => {
+      r.order.forEach((was, i) => {
+        const w = asNow(was);
+        if (!w) return;
         const key = keyOf(w);
         const a = by.get(key) || { w, tried: 0, ok: 0, fails: {}, last: 0, authAt: 0, rest: null, restAt: 0, seen: 0, pos: 0, models: new Set(), mrests: new Map() };
         a.w = w; a.seen++; a.pos = i; a.at = r.time;
@@ -7300,7 +7363,7 @@ function routingPage(part) {
         else if (T >= a.restAt) { a.rest = w.rest || null; a.restAt = T; }
         if (!w.rest && w.model && (a.mrests.get(w.model)?.at || 0) <= T) a.mrests.delete(w.model);
         by.set(key, a);
-        candidates.set(w.id, a);
+        candidates.set(was.id, a); // a try names it as it was
       });
       for (const tr of r.tries) {
         const a = candidates.get(tr.id);
@@ -10818,26 +10881,30 @@ function routingPage(part) {
   // link on usemagpie.ai, in its gallery or only for who has the link.
   // Shared, the sheet has the link, Update for the group as it is now, and
   // Stop sharing. What goes out is under Advanced: never a key, and a
-  // provider the user added is named custom (provider.PublicGroup).
-  function shareSheet(g) {
-    const mine = groups.links?.[g.id];
+  // provider the user added is named custom (provider.PublicGroup). There
+  // too is the token that manages the share, to paste into Import on
+  // another computer of theirs (NG_shiyu on X); from then on the sheet
+  // asks, as it opens, what that one did. was: what the sheet had typed
+  // in, or fresh when its share was just updated.
+  function shareSheet(g, was) {
+    const mine = groups.links?.[g.id], from = was?.meta || mine;
     const ed = el("div", "editor rt-gshare");
     const head = el("div", "ehead");
     head.append(el("b", "", t(mine ? "{name} is shared" : "Share {name}", { name: g.name })));
     ed.append(head);
     const title = el("input");
-    title.value = mine?.title || g.name;
+    title.value = from?.title || g.name;
     title.maxLength = 80;
     const about = el("textarea");
     about.rows = 3;
     about.maxLength = 500;
-    about.value = mine?.description || "";
+    about.value = from?.description || "";
     about.placeholder = t("What it is for, and how it routes");
     const by = el("input");
     by.maxLength = 40;
-    by.value = mine?.author || "";
+    by.value = from?.author || "";
     by.placeholder = t("Anonymous");
-    const [ptk, pcb] = window.tick(t("List it on usemagpie.ai/groups"), mine ? !!mine.public : true);
+    const [ptk, pcb] = window.tick(t("List it on usemagpie.ai/groups"), from ? !!from.public : true);
     ed.append(...field(t("Title"), title), ...field(t("Description"), about), ...field(t("By"), by), ...field(t("Gallery"), ptk));
     if (mine) {
       const link = el("div", "rt-gshare-link");
@@ -10851,7 +10918,31 @@ function routingPage(part) {
     asText.type = "button";
     asText.title = t("{name} as text to paste into another magpie: its models, routing and rules, no key", { name: g.name });
     asText.onclick = (e) => { e.stopPropagation(); copyAsText(g, null); };
-    inner.append(el("div", "hint expl", t("What goes to usemagpie.ai: no key or account, and a provider you added yourself is named custom.")), out, asText);
+    inner.append(el("div", "hint expl", t("What goes to usemagpie.ai: no key or account, and a provider you added yourself is named custom.")), out);
+    const copies = el("div", "rt-gshare-copies");
+    copies.append(asText);
+    inner.append(copies);
+    if (mine) {
+      const carry = el("button", "text rt-gshare-token", t("Copy management token"));
+      carry.type = "button";
+      const said = el("div", "hint expl rt-gshare-carried");
+      said.setAttribute("role", "status");
+      said.hidden = true;
+      carry.onclick = async (e) => {
+        e.stopPropagation();
+        carry.disabled = true;
+        try {
+          const { token } = await api("groups/token", { id: g.id });
+          // never copy(): it shows what it couldn't copy
+          if (!(await copyQuietly(token) || copyByCommand(token))) throw new Error(t("Couldn't copy the management token"));
+          said.textContent = t("Copied. Paste it into Import on another computer to manage this share there. Anyone who has it can change or take down the share.");
+          said.hidden = false;
+        } catch (err) { status(err.message, "err"); }
+        carry.disabled = false;
+      };
+      copies.append(carry);
+      inner.append(said);
+    }
     adv.ontoggle = async () => {
       if (!adv.open || out.textContent) return;
       try { out.textContent = JSON.stringify((await api("groups/public", { id: g.id })).shared.group, null, 2); }
@@ -10861,25 +10952,56 @@ function routingPage(part) {
     const bar = el("div", "bar");
     const go = el("button", "text primary rt-gshare-go", t(mine ? "Update" : "Share"));
     go.type = "button";
-    go.onclick = async (e) => {
-      e.stopPropagation();
+    const meta = () => ({ title: title.value.trim() || g.name, description: about.value.trim(), author: by.value.trim(), public: pcb.checked });
+    // a newer version another computer shared: nothing goes over it unasked
+    const newer = el("div", "rt-gshare-newer");
+    newer.hidden = true;
+    const look = async () => {
+      let st;
+      try { st = await api("groups/status", { id: g.id }); } catch { return; }
+      if (confirmAsk !== ed) return; // closed meanwhile
+      if (st.status.gone) {
+        groups = groupsFrom(st.groups);
+        renderGroups();
+        galAgain();
+        status(t("This group is no longer shared: its author stopped sharing it, or it was taken down"), "err");
+        return shareSheet(g, { meta: meta() });
+      }
+      newer.hidden = !st.status.newer;
+      go.disabled = !newer.hidden;
+      if (newer.hidden) return;
+      const says = el("span");
+      says.append(el("i", "dot"), t("A newer version was shared from another computer"));
+      const review = el("button", "text rt-gshare-review", t("Review"));
+      review.type = "button";
+      review.onclick = (e) => { e.stopPropagation(); closeConfirmAsk(); openImport({ source: mine.id, into: g.id }); };
+      const over = el("button", "text rt-gshare-over", t("Replace with mine"));
+      over.type = "button";
+      over.onclick = (e) => { e.stopPropagation(); review.disabled = over.disabled = true; send(st.status.newer); };
+      const acts = el("span", "acts");
+      acts.append(review, over);
+      newer.replaceChildren(says, acts);
+    };
+    const send = async (over) => {
       go.disabled = true;
       go.classList.add("busy");
       try {
-        const st = await api("groups/publish", { id: g.id, meta: { title: title.value.trim() || g.name, description: about.value.trim(), author: by.value.trim(), public: pcb.checked } });
+        const st = await api("groups/publish", { id: g.id, meta: meta(), ...(over ? { over } : {}) });
         groups = groupsFrom(st);
         renderGroups();
         galAgain();
         const url = st.published.url;
         if (mine) status(t("{name} updated at {url}", { name: g.name, url }), "ok");
         else await copy(url, g.name, null, t("{name} is shared: its link is copied", { name: g.name }));
-        shareSheet(groups.groups.find((x) => x.id === g.id) || g);
+        shareSheet(groups.groups.find((x) => x.id === g.id) || g, { fresh: true });
       } catch (err) {
         go.disabled = false;
         go.classList.remove("busy");
         status(err.message, "err");
+        if (mine) look();
       }
     };
+    go.onclick = (e) => { e.stopPropagation(); send(); };
     const cancel = el("button", "text", t(mine ? "Done" : "Cancel"));
     cancel.type = "button";
     cancel.onclick = cancelAsk;
@@ -10902,10 +11024,11 @@ function routingPage(part) {
       bar.append(stop);
     }
     bar.append(cancel, go);
-    ed.append(bar);
+    ed.append(newer, bar);
     confirmAsk = ed;
-    openModal(ed, !!mine && !$("#modal").hidden);
+    openModal(ed, (!!mine || !!was) && !$("#modal").hidden);
     $("#modal").classList.add("lib");
+    if (mine && !was?.fresh) look();
   }
   // History: each version of a group magpie kept as it was saved
   // (provider.GroupHistory), newest first, as git keeps a file's. The one
@@ -11564,17 +11687,12 @@ function routingPage(part) {
     if (out) return r.capPace ? t("ahead of its pace") : r.capped && !r.unread || r.pastCap ? t("at its usage cap") : r.unread ? t("usage not known") : t("can't take it now");
     const used = () => {
       // none is said too: it is what puts it first
-      if (!r.known && r.calls != null) { const n = r.calls < .1 ? 0 : Math.max(1, Math.round(r.calls)); return t(!n ? "no requests lately" : n === 1 ? "1 request lately" : "{n} requests lately", { n }); }
+      if (!r.known && r.calls != null) { const n = callsSay(r.calls); return t(!n ? "no requests lately" : n === 1 ? "1 request lately" : "{n} requests lately", { n }); }
       if (!r.known) return r.kind === "key" && r.tokens ? t("{n} tokens lately", { n: tokens(r.tokens) }) : r.kind === "account" && !seatCard(r) && seatFreeModel(r) ? t("free · costs nothing") : t("usage not known");
       const d = inD(r.renews?.[0]);
       return d ? t("{n} used · renews in {d}", { n: pct(r.used), d }) : t("{n} used", { n: pct(r.used) });
     };
-    // a media request's by what its model is billed for (SeatPrice.Unit)
-    const EACH = { image: "{p} an image", megapixel: "{p} a megapixel", second: "{p} a second", minute: "{p} a minute", character: "{p} a million characters", token: "{p} a million tokens" };
-    const price = () => !r.price ? t("no price known") : r.price.free ? t("free")
-      : EACH[r.price.unit] ? t(EACH[r.price.unit], { p: fmtCost({ cost: r.price.each }, r.provider) })
-      : r.price.unit ? t("no price known")
-      : t("{in} in, {out} out a million tokens", { in: fmtCost({ cost: r.price.input }, r.provider), out: fmtCost({ cost: r.price.output }, r.provider) });
+    const price = () => r.price && priceSays(r.price, r.provider) || t("no price known");
     switch (routing) {
       case "order": case "manual": return "";
       case "rotate": return i === 0 ? t("next turn") : "";
@@ -12002,7 +12120,8 @@ function routingPage(part) {
   // previewImport: what importing would make here, saving nothing
   // (provider.PlanImport): a link's group fetched, or the text read; the
   // members the user sent elsewhere (use) go along, so the plan is the
-  // import's own
+  // import's own. A share's management token is previewed as its share,
+  // with the group here it goes to (to), the one it came from first
   async function previewImport(at) {
     const was = gImport;
     const body = { use: at.use || {} };
@@ -12015,7 +12134,7 @@ function routingPage(part) {
     try {
       const p = await api("groups/preview", body);
       if (gImport === null) return; // closed meanwhile
-      gImport = { pv: p, at: { ...at, source: p.source?.id || at.source, use: body.use }, gallery: was?.gallery };
+      gImport = { pv: p, at: { ...at, ...(p.manage ? { to: at.to ?? (p.into || "") } : { source: p.source?.id || at.source }), use: body.use }, gallery: was?.gallery };
     } catch (e) {
       if (gImport === null) return;
       gImport = { ...(was || {}), busy: false };
@@ -12079,6 +12198,9 @@ function routingPage(part) {
     out.push(hd);
     const about = src?.description || plan.note;
     if (about) out.push(el("div", "rt-gimport-note rt-gimp-about", about));
+    if (pv.manage) out.push(manageInto(at));
+    // a group of the user's own stays as it is
+    if (pv.manage && at.to) return [...out, importActs(t("Manage here"), false, () => manageShare(at))];
     const list = el("div", "rt-gimp-list");
     for (const m of plan.members) list.append(planMember(m, at, plan.replaces || ""));
     out.push(list);
@@ -12089,22 +12211,30 @@ function routingPage(part) {
     if (over) out.push(el("div", "rt-gimport-note rt-gimport-over", t("{name} has the same id: its models, routing and rules are replaced by this group's; its accounts and folder rules stay", { name: over.name })));
     if (plan.empty) out.push(el("div", "rt-gimport-missing", t("None of its models is in your magpie: add a provider that serves one first")));
     else if (lost) out.push(el("div", "rt-gimport-note", t(lost === 1 ? "1 model left out: not in your magpie" : "{n} models left out: not in your magpie", { n: lost })));
-    const acts = el("div", "acts");
-    const go = el("button", "text primary rt-gimport-go", over ? t("Replace {name}", { name: over.name }) : t("Import"));
-    go.type = "button";
-    go.disabled = !!plan.empty || !!gImport.busy;
-    go.onclick = async () => {
-      go.disabled = true;
+    if (pv.manage) return [...out, importActs(t("Manage here"), plan.empty, () => manageShare(at))];
+    out.push(importActs(over ? t("Replace {name}", { name: over.name }) : t("Import"), plan.empty, async () => {
       const body = { use: at.use || {} };
       if (at.source) body.source = at.source;
       else { body.text = pv.text; if (plan.replaces) body.replace = true; }
       if (at.into) body.into = at.into;
+      groups = groupsFrom(await api("groups/import", body));
+      if (gUpdates && at.into) delete gUpdates[at.into];
+      gImport = { res: groups.imported };
+      status(t(groups.imported.replaced ? "Replaced {name}" : "Added {name}", { name: groups.imported.name }), "ok");
+    }));
+    return out;
+  }
+  // importActs: the preview's button, which does run, Back and Cancel
+  function importActs(name, off, run) {
+    const acts = el("div", "acts");
+    const go = el("button", "text primary rt-gimport-go", name);
+    go.type = "button";
+    go.disabled = !!off || !!gImport.busy;
+    go.onclick = async () => {
+      go.disabled = true;
       try {
-        groups = groupsFrom(await api("groups/import", body));
-        if (gUpdates && at.into) delete gUpdates[at.into];
-        gImport = { res: groups.imported };
+        await run();
         gImportText.value = "";
-        status(t(groups.imported.replaced ? "Replaced {name}" : "Added {name}", { name: groups.imported.name }), "ok");
         renderGroups();
         load(); // the gateway's model list, the agents' pickers
       } catch (e) { go.disabled = false; status(e.message, "err"); }
@@ -12120,8 +12250,40 @@ function routingPage(part) {
     no.type = "button";
     no.onclick = closeImport;
     acts.append(go, back, no);
-    out.push(acts);
-    return out;
+    return acts;
+  }
+  // manageShare: the share of the pasted token is this computer's to
+  // update and stop too, with the group picked or one added from it
+  async function manageShare(at) {
+    groups = groupsFrom(await api("groups/manage", { text: at.text, into: at.to, use: at.use || {} }));
+    const added = groups.imported;
+    if (gUpdates && at.to) delete gUpdates[at.to];
+    gImport = added ? { res: added } : null;
+    const name = added?.name || groups.groups.find((g) => g.id === at.to)?.name || at.to;
+    status(t("{name} is shared", { name }), "ok");
+  }
+  // manageInto: the group here a managed share belongs to: one of the
+  // user's that isn't shared at a link of its own, or one added from it
+  function manageInto(at) {
+    const row = el("div", "rt-gimp-m rt-gimp-into");
+    const mine = groups.groups.filter((g) => !g.auto && !g.hidden && !groups.links?.[g.id]);
+    const b = el("button", "text rt-gimp-pick", "");
+    b.type = "button";
+    b.setAttribute("aria-haspopup", "menu");
+    b.append(el("span", "", mine.find((g) => g.id === at.to)?.name || t("Add it from the share")), svg(CHEV, 11, 1.6));
+    const set = (to) => { gImport = { ...gImport, at: { ...at, to } }; renderGroups(); };
+    b.onclick = (e) => {
+      e.stopPropagation();
+      const again = agentMenu?.anchor === b;
+      closeAgentMenu();
+      if (again) return;
+      openRowMenu(b, [
+        ...mine.map((g) => ({ name: g.name, literal: true, icon: g.id === at.to ? CHECK : "", run: () => set(g.id) })),
+        { name: "Add it from the share", icon: at.to ? "" : CHECK, sep: mine.length > 0, run: () => set("") },
+      ]);
+    };
+    row.append(el("span", "note", t("Routing group")), b);
+    return row;
   }
   // planClassifier: the model that tells a turn's intent, or rates how
   // hard it is, as importing makes it here: the shared one when it can be

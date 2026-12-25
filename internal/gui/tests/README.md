@@ -44,6 +44,17 @@ picked as one animation of its own, not a style write each frame
 `MAGPIE_ASSETS` selects older assets to see it fail, `BROWSER`, `LANGS`
 and `WIDTHS` narrow a run.
 
+# context-mode and old Node.js
+
+`library-ctxmode-node.test.cjs` checks what context-mode's tab says about
+Node.js (999gml269557 on X: several installed, and only "too old" said).
+With none new enough, the ones that are here are named with where they are
+and nothing can be switched on; with one that is, only an agent that runs
+context-mode on the terminal's own old one (Pi) says so, and it can be
+switched off but not on. In five languages at 980px and 380px, Chromium and
+WebKit; `MAGPIE_ASSETS` selects older assets to see it fail, `BROWSER`
+narrows a run.
+
 # Dropdown browser regression
 
 `library-bring-in-pinned.test.cjs` checks that Bring in stays at the foot
@@ -544,7 +555,10 @@ its button after Library's and gone with the Library off, a row per
 artifact newest first naming the agent and, with more than one, its
 versions; a click opens the newest, the menu copies its link, opens an
 earlier version from the app's menu (none with one version) and deletes it
-after asking, with no click opening the row twice. None says so, and a
+after asking, with no click opening the row twice. Its share sheet shares
+on the internet and on the local network, each stopped by itself, and says
+why where the network can't be used; on another network than the page was
+shared on, one click shares it there. None says so, and a
 find field shows from 8. Every language, both engines, a window at 1000
 and 560 and a browser at 420, with no sideways scroll and the API faked.
 
@@ -2394,6 +2408,25 @@ the header's padding past the traffic lights) and from the buttons, which
 stay in the header; drawn in all the way, they scroll in the room between.
 Chromium and WebKit, with `/api/settings` faked.
 
+`one-language.test.cjs` opens the window with its words files cut to one
+language, as the app serves them (onelang.go). For each of the six languages:
+opened in it, the page has its words alone and asks for no more; its files
+named for another language, it has its own before anything is drawn; picked in
+Settings, the page reads as it did until the words are in, "Saved" is said in
+the new language, and going back asks for nothing; set in another window, it
+follows; its words unreadable, it stays in the language it had, asks no more
+than twice and follows once they can be read. Chromium and WebKit; `BROWSER`
+narrows a run.
+
+`styles-let-go.test.cjs` switches between Agents and Providers and counts the
+rule `letStylesGo` (app.js) puts in a sheet and takes out, which makes WebKit
+let go of the styles it kept of pages shown before: none after seven
+switches, nor while pages are being switched; one once the page rests after
+the eighth, none after that, and one more after eight more. The sheet is left
+empty, and a CSS animation that was running goes on as the same one. The
+browser's memory can't be read there: it was measured in a real window.
+Chromium and WebKit; `BROWSER` narrows a run.
+
 `window-shown-keeps-labels.test.cjs` hides and shows the window and the
 tray panel as the app tells the page (Fishking Li on Discord: on Windows
 the panel hitched as it opened, and the window opened from minimised came
@@ -2742,6 +2775,14 @@ synchronisieren" and "Bearbeiten" cut the title at 390px); at 980px they are
 beside them. Sync refused, with a restore to undo, following the server, and
 off, in all six languages at 360, 390, 420 and 980px, Chromium and WebKit. The
 API is faked.
+
+`phone-settings-segs.test.cjs` checks the strips of choices on Settings' rows on
+magpie web's phone page (rigentei on X: 检查更新间隔 left 24 小时 alone on a second
+line beside an empty half). Every tab, folds open, in all six languages at 320,
+360, 375, 390 and 430px, Chromium and WebKit: a strip that fits its row's line is
+on one line and a longer one fills each of its lines; labels are read whole, the
+highlight sits on the picked choice, and nothing beside a strip runs past the
+row. The API is faked; `MAGPIE_ASSETS` selects older assets to see it fail.
 
 `github-sync.test.cjs` checks that Settings offers GitHub beside WebDAV and
 S3 in English, Chinese, Traditional Chinese, Japanese and German at 900px and 440px. It verifies
@@ -3541,7 +3582,8 @@ author coloured without a text colour can be read (4.5:1 against the fill
 the block names) in both themes, one block for each way a fill is set, and
 a text colour the author gave is kept; so can the words Mermaid colours
 itself in a mindmap's root, a git graph's branch names and a C4 diagram,
-whose lines show on the card; a pie's slices, a chart's bars and
+whose lines show on the card; a mindmap's words are inside their nodes and
+centred, whatever the node's shape; a pie's slices, a chart's bars and
 lines and a radar's curves are `--c1` to `--c7`, and a diagram's own theme
 or colours stay. All five
 languages at 980px (light) and 420px (dark), Chromium and WebKit; the API
