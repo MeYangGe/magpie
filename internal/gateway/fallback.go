@@ -56,6 +56,10 @@ type candidate struct {
 	p     provider.Provider
 	model string
 	rest  string // what rests after a failure: the provider, or one of its keys
+	// media, decides say what the request is when it isn't a chat: one for
+	// an image, a video, speech, a transcription, an embedding or a rerank,
+	// or a decision (weighRouted)
+	media, decides bool
 	// effort is the reasoning the group's member it is of is fixed at
 	// ("provider/model:low"); "" for one that follows the agent or the group
 	effort string
@@ -528,7 +532,7 @@ func keyCandidate(p provider.Provider, k provider.KeyOn, model string, capped *c
 // model's test takes them from too (#4992); the usage and spend caps are
 // the gateway's own.
 func perKeyEvery(p provider.Provider, model string, from provider.Protocol) (out, aside, left, barred []candidate) {
-	if _, off := provider.ModelDisabled(p.ID, model); off || provider.DisabledUnknown() {
+	if _, off := provider.ModelDisabled(p, model); off || provider.DisabledUnknown() {
 		return nil, nil, nil, nil // the user disabled it (#1867): never planned, a fallback no more than the model asked
 	}
 	if p.Account != nil {
@@ -696,9 +700,22 @@ func (s *Server) plan(p provider.Provider, model string, from provider.Protocol)
 // Discord) less the models paused leaves out of it: its pause rules, as
 // a request to the group would have them; nil pauses none.
 func (s *Server) planPaused(p provider.Provider, model string, from provider.Protocol, paused func(provider.Group, []provider.Member) []provider.Member) ([]candidate, planned) {
-	var pl planned
+	return s.planFor(p, model, from, paused, planned{})
+}
+
+// planMedia is plan for a media request (candidate.media).
+func (s *Server) planMedia(p provider.Provider, model string) ([]candidate, planned) {
+	return s.planFor(p, model, provider.Chat, nil, planned{media: true})
+}
+
+// planFor is planPaused of the request pl says: a media one's, a
+// decision's.
+func (s *Server) planFor(p provider.Provider, model string, from provider.Protocol, paused func(provider.Group, []provider.Member) []provider.Member, pl planned) ([]candidate, planned) {
 	add := func(q provider.Provider, m string, fallback bool) []candidate {
 		cs, aside, left, barred := perKeyBarred(q, m, from)
+		for i := range cs {
+			cs[i].media, cs[i].decides = pl.media, pl.decides
+		}
 		pl.left = append(pl.left, barredOf(barred, q, fallback, from, nil)...)
 		pl.held = append(pl.held, creditsHeld(barred)...)
 		pl.capped = append(pl.capped, capHeldOnly(barred)...)
@@ -878,11 +895,23 @@ func (s *Server) planGroup(g provider.Group, ms []provider.Member, from provider
 // heldByGroup, so it holds to g's own accounts (Group.Accounts) here as
 // planFallbackGroup does (abcd___1 on Discord).
 func planGroupAs(g provider.Group, ms []provider.Member, from provider.Protocol, dry bool) ([]candidate, planned) {
-	pl := planned{routing: g.Routing, grouped: true, dry: dry}
+	return planGroupFor(g, ms, from, planned{dry: dry})
+}
+
+// planMediaGroup is planGroup for a media request: its members are weighed
+// by what such a request tells (candidate.media).
+func (s *Server) planMediaGroup(g provider.Group, ms []provider.Member) ([]candidate, planned) {
+	return planGroupFor(g, ms, provider.Chat, planned{media: true})
+}
+
+// planGroupFor is planGroup of the request pl says: a preview's (dry), a
+// media one's, a decision's.
+func planGroupFor(g provider.Group, ms []provider.Member, from provider.Protocol, pl planned) ([]candidate, planned) {
+	pl.routing, pl.grouped = g.Routing, true
 	var asides []candidate
 	var wAsides []Weighed
 	var hold []provider.Group
-	if dry && len(g.Accounts) > 0 {
+	if pl.dry && len(g.Accounts) > 0 {
 		hold = []provider.Group{g}
 	}
 	out := planLevel(g, g, ms, 0, from, &pl, &asides, &wAsides, hold)
@@ -1041,6 +1070,7 @@ func planLevel(root, g provider.Group, ms []provider.Member, depth int, from pro
 				l[i].caps = caps
 				l[i].amounts = m.Amounts
 				l[i].rerouted = rerouted
+				l[i].media, l[i].decides = pl.media, pl.decides
 				if len(m.Path) > 0 {
 					l[i].member = m.Path[0]
 				}
@@ -1095,7 +1125,7 @@ func planLevel(root, g provider.Group, ms []provider.Member, depth int, from pro
 				for j < len(ms) && len(ms[j].Path) > depth+1 && ms[j].Path[depth] == m.Path[depth] {
 					j++
 				}
-				sub := planned{dry: pl.dry}
+				sub := planned{dry: pl.dry, media: pl.media, decides: pl.decides}
 				cs := planLevel(root, m.Via[depth], ms[i:j], depth+1, from, &sub, asides, wAsides, hold)
 				cs, sub.order = sinkOwn(m.Via[depth], cs, sub.order, depth+1)
 				pl.left = append(pl.left, sub.left...)
@@ -1182,7 +1212,7 @@ func planLevel(root, g provider.Group, ms []provider.Member, depth int, from pro
 							pr, ok = seatPriceOf(uc, priceSet, priceAt)
 						}
 						if ok {
-							u.order[j].Price = &SeatPrice{Input: pr.in, Output: pr.out, CacheRead: pr.cache, Peak: pr.peak}
+							u.order[j].Price = pr.tell()
 						}
 					}
 				}
@@ -4039,10 +4069,24 @@ type holdWriter struct {
 	over       *refusalHandover
 	handedOver bool
 
+	// kept is what to do once the reply is the agent's for good
+	// (onceKept)
+	kept []func()
+
 	// retold is how the vendor's error the try wrote is told to the
 	// agent (retell): the held bytes keep magpie's reading of it, which
 	// the rest, the rate hold and the retired model are read from
 	retold []retelling
+}
+
+// onceKept has f called once the reply is the agent's for good: some of it
+// has gone through, and none of it is still read for a refusal to hand to
+// the next candidate. What the try was asked with isn't read again from
+// there on. f runs at the next piece the try writes, by whoever writes it.
+func (h *holdWriter) onceKept(f func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.kept = append(h.kept, f)
 }
 
 // onLoop sets what is told of a loop before it ends the reply (reask),
@@ -4150,6 +4194,12 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 	}
 	if h.handedOver {
 		return 0, errHandedOver
+	}
+	if h.kept != nil && h.passing && (h.over == nil || h.over.spoke) {
+		for _, f := range h.kept {
+			f()
+		}
+		h.kept = nil
 	}
 	if h.status == 0 {
 		h.writeHeader(http.StatusOK)

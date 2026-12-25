@@ -119,6 +119,17 @@ on Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it
 fail (red at 3.0px beside the sidebar), `BROWSER`, `LANGS` and `WIDTHS`
 narrow a run.
 
+`group-off-fold.test.cjs` checks that the user's routing groups switched off
+fold under one line, "Switched off" with how many, after their ones on and
+before the found ones (zoomq on X, #11386: a dozen of 40 stood among the
+ones in use). Folded at first and then as left; a filter, Select and an open
+editor hold it open; the finder and a request's group open it (a found
+group's line too), not kept. A group switched keeps its place until the page
+is left, one alone folds, and with none on there is no line. Folding and
+switching post no order, and a move posts every group's saved one. In six
+languages on Chromium and WebKit, to 420px; `MAGPIE_ASSETS`, `BROWSER` and
+`LANGS` as below.
+
 `group-switch-stays.test.cjs` checks that a routing group's switch leaves
 the page where it was (Jiabubu on Discord: the group went to the ones off
 further down and the page followed it). Scrolled to a group among 26, its
@@ -546,6 +557,14 @@ no WebSocket through an EventSource tells it all. Both engines.
 `artifact-streams.cjs` is for a test with a fake magpie of its own: with
 `overSockets(server)` the server-sent events its handler writes go out over
 the WebSockets the pages ask for first.
+
+`artifact-pele.test.cjs` checks pele.js, which draws Mermaid's diagram text
+for an artifact page: by a script tag, by an import through the import map,
+in a TSX page and beside mermaid.js, with nothing asked of the network. Then
+it draws hostile diagrams of each kind (scripts, handlers, script links,
+foreignObject, loosened configs), by render and by mount, clicks them, and
+checks that nothing ran or is left in the SVG. Both engines, under the
+sandbox CSP.
 
 `artifact-runtime.test.cjs` checks the page runtime (internal/artifact/runtime.js)
 as a page written for claude.ai's meets it: window.claude before the page's
@@ -3511,12 +3530,20 @@ node --test internal/gui/tests/plugin-readme-math.test.cjs
 ```mermaid diagrams (magpie-advanced-provider's own lines, then
 privacy-gate's flowchart and powercontext's sequence diagram) and checks
 each is drawn by Mermaid, which the page asks of magpie
-(`vendor/mermaid`) only then, once, and never of another host; a README
+(`/vendor/mermaid/mermaid.min.js`, unpacked here from
+`internal/artifact/libs/mermaid.js.gz`) only then, once, and never of another host; a README
 with none loads nothing. Each is a picture of well-formed SVG with its
 labels as SVG text (edge labels, a `<br/>` as two lines), in the window's
 colours, light and dark; HTML and a `click` in a label neither run nor
 load, and a block Mermaid can't read keeps its source. A wide diagram
-scrolls inside its own box at 420px and never the page. All five
+scrolls inside its own box at 420px and never the page. Words on a box the
+author coloured without a text colour can be read (4.5:1 against the fill
+the block names) in both themes, one block for each way a fill is set, and
+a text colour the author gave is kept; so can the words Mermaid colours
+itself in a mindmap's root, a git graph's branch names and a C4 diagram,
+whose lines show on the card; a pie's slices, a chart's bars and
+lines and a radar's curves are `--c1` to `--c7`, and a diagram's own theme
+or colours stay. All five
 languages at 980px (light) and 420px (dark), Chromium and WebKit; the API
 is faked, `MAGPIE_ASSETS` selects older assets to see it fail, and
 `ARTIFACT_DIR` keeps screenshots:
