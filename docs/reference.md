@@ -404,6 +404,7 @@ magpie provider rm deepseek
 magpie provider budget deepseek day 5    # past $5 a day (week, month; ¥140 in yuan; off) routing passes it over
 magpie provider budget deepseek day 100m tokens  # past 100M tokens a day, from any agent or key (--cache-reads; tokens off)
 magpie provider agents claude claude    # only these agents may use it (claude,codex; all: every agent)
+magpie provider listed deepseek ungrouped  # agents list its models but for those in a routing group (yes: all; no: none, only its groups)
 magpie models                           # the catalog agents see
 magpie models infinitary                # what one agent is shown, and the address magpie writes it
 magpie claude deepseek/deepseek-chat    # use it
@@ -856,6 +857,7 @@ magpie gateway-key quotas <id> on      # told the quotas of what it may use
 magpie gateway-key kinds <id> all      # /v1/models lists its image, video, embedding and rerank models too (chat: chat models alone)
 magpie gateway-key levels <id> low high  # the lowest and highest thinking levels it may use (any: an open end; one any: every level)
 magpie gateway-key admin <id> local     # may manage magpie through /v1/magpie/admin/, from this computer (any: from the network too; off)
+magpie gateway-key usage <id> on        # the magpie that uses it may show this computer's usage and routing (off)
 magpie gateway-key library <id> any     # may write the Library's instructions and skills through /v1/magpie/admin/library/, and nothing else there (local; off)
 ```
 
@@ -1776,6 +1778,13 @@ magpie plugin logout google-plugin
 magpie plugin off opencode-gemini-auth  # on brings it back; rm removes it; update updates them all
 ```
 
+`magpie plugin add` reads a new plugin's own files before it is installed,
+as the app does. When the plugin check warns of them, it prints what it
+found and asks before any code of the plugin runs; where there is no
+terminal to ask on, the plugin isn't installed. `magpie plugin add --yes
+<plugin>` installs it all the same. The check is local rules, which can be
+wrong.
+
 A provider id magpie already has (google, openai, anthropic) is
 `<id>-plugin`. In the app, Settings → Plugins adds and removes them, and
 the providers they sign in to are in Add provider → From plugins.
@@ -2394,9 +2403,18 @@ existing reasoning selection still narrows the levels offered. `none` is a
 level that explicitly asks for thinking off. The override survives catalog
 refreshes and restarts. Clear it with `--reasoning-override auto`.
 
+Codex's Persistent can be one of the levels, on a provider you added by its
+key that asks the model on the Responses API, whatever the model is called:
+`--reasoning-override low-persistent`. Codex offers it on that model and it is
+sent as Codex sends it, not lowered to `max`; other agents aren't offered it.
+On a model asked on another API it is refused, and one given before the API
+was changed is left out until it is Responses again. If the vendor turns it
+away, the request goes again at the strongest level the vendor names.
+
 In the app the same override is in a model's settings, under "Not in its
 list": the levels ticked replace the list's, and none ticked is the list's
-again. Beside it, "Serves Fast" (`modelFastOffered`) says a model on a
+again. Persistent is among them where the provider has a Responses URL, greyed
+while the model is asked on another API. Beside it, "Serves Fast" (`modelFastOffered`) says a model on a
 provider you added by its address serves Codex's Fast though its list
 offers no service tier: Codex is offered Fast on it and the `priority` an
 agent asks for is sent. It never makes Fast the default. If the upstream
@@ -2608,8 +2626,21 @@ Gateway page's key picker offers each one.
 They are still served: the group routes over them, and a request naming one
 as `provider/model` is answered. A group in it keeps its own setting, and a
 group switched off keeps nothing out. `listed=yes` lists them again. To keep
-a whole provider for groups, use its **Only through routing groups** switch
-instead.
+a whole provider for groups, set its **In agents' lists** (under its models)
+to **Only through routing groups** instead.
+
+**In agents' lists** has a third choice, **Hide those in a routing group**
+(`magpie provider listed <id> ungrouped`; `u` on the provider in the TUI):
+the provider's models in a routing group are listed only as that group, and
+the rest stay listed by themselves. So with A and B on two providers, each
+listed as the group magpie found of it (`auto/A`, `auto/B`), and C on one,
+an agent's list has `auto/A`, `auto/B` and `one/C`; C leaves the list once
+it is put in a group, and is back once it is taken out. A model leaves a
+list only for a group in that same list: one whose only group is switched
+off, or hidden from that agent, stays, and so does a member of a manual
+group that isn't the one it uses. A gateway key that may use none of its
+groups is listed the model itself. Only lists change: a request naming the
+model as `provider/model` is answered as before.
 
 A group can also be of decision models alone (Jev and the like: TypeSafe's,
 Bailian's `decision-model`, a plugin's marked models) — never mixed
@@ -2854,12 +2885,15 @@ each of these groups ordered by the share used.
   whole. On a Mac that is from about 1 to 1.5 MB sent directly, 2 to 5 MB
   through a proxy on your computer. On Linux such a proxy can take a
   request of several MB at once (6 MB over HTTP/1.1, seen in magpie's own
-  tests), and then nothing is measured. From what size other ways tell on
-  Linux, and any on Windows, wasn't measured. Until one such request has
-  gone there in the last hour, the order is as it is without it, and
-  requests a plugin or a CLI sends itself are never measured. The Routing
-  page says how fast a try's request went up beside the time it took
-  ("Sending 3.2 s (310 KB/s)").
+  tests), and then nothing is measured. From what size other ways tell
+  on Linux, and any on Windows, wasn't measured. Where it is measured
+  on Linux, the upload speed can read higher than it is, so a provider
+  with a slow upload may not be put behind (seen in magpie's own tests;
+  how often on a real connection wasn't measured). Until one such
+  request has gone there in the last hour, the order is as it is
+  without it, and requests a plugin or a CLI sends itself are never
+  measured. The Routing page says how fast a try's request went up
+  beside the time it took ("Sending 3.2 s (310 KB/s)").
   Those within a tenth of each other count as alike and keep their order.
   One with no answer in the last hour isn't measured: one request in five
   goes to such a one, so a channel that was slow once is tried again, and
@@ -3015,6 +3049,16 @@ busy moment or a dropped connection before its error reaches the agent;
 for an agent that retries and fails over by itself. A provider you added
 has both in its editor's Advanced fold (#1421).
 
+**When a reply is slow to start, or a queue is full.** *Slow to start* in a
+provider's editor, under Advanced, is how many seconds (up to 600) one of its
+streamed replies may take to begin. Past it the next key or account, or the
+routing group's next member, is asked. The last one left is asked once more,
+then waited for as long as it takes. Empty, a request through a routing group
+goes by the group's own *Slow to start*. *Queue size* and *Queue wait*, beside
+it, bound how many requests wait for each key or account and for how long. A
+request that finds the queue full, or has waited that long, goes to the next
+one too; with none left its agent gets a 429.
+
 **How often, and at which errors.** Settings › Models › Advanced
 has *Retries*: how many times a failed request is asked again before its
 agent is told (Default is magpie's own, two for a busy moment, three for a
@@ -3041,12 +3085,19 @@ answers by switching to its own fallback model, as it does on Anthropic's
 API. Codex and Chat clients get a 400 saying the model refused the request,
 which they don't ask again for. Any other 400 is never asked again.
 
+**How long an agent is told to wait.** When a limit has every account
+resting, the agent is told when to ask again, which can be hours away.
+Settings › Models › Routing › *Longest wait an agent is told* makes that 1, 5
+or 15 minutes at most, so an agent with fallback models of its own moves on
+sooner. The accounts rest as long either way.
+
 **A held stream.** A streamed request that may still go to another account
 is held while magpie tries. After 3 seconds the agent is sent the stream's
-start and kept alive, so a proxy in front doesn't hang up on it; from then
-a failure reaches the agent inside the stream, not as an error status.
+start and kept alive, so a proxy in front doesn't hang up on it; magpie
+goes on trying other accounts, but from then a failure reaches the agent
+inside the stream, not as an error status.
 Settings › Models › Advanced › *Start a held stream after* sets
-the wait: 10 or 30 seconds, or *Never*, for an agent that reads a
+the wait: 10 or 30 seconds, or *Don't start early*, for an agent that reads a
 failure's status to retry or fail over by itself (`keepHeldAfter` in
 settings.json, in seconds, -1 for never; #1421).
 
@@ -3519,6 +3570,15 @@ models are named `provider/model`.
   limit, reasoning levels, modalities, tools and `pricing`), without
   magpie's own (`magpie_label`, `magpie_via`, `native_endpoints`,
   `service_tiers` and the rest).
+- The `model` in a reply is the one the agent asked for, even when the
+  request went out under another name (a routing group's member, an alias, a
+  fallback). Settings › Models › Replies › *Model name in replies* changes it
+  for every agent, routing groups included: *The model asked for* (the
+  group, alias or `provider/model` in the request; a reply the vendor already
+  gave that name keeps the vendor's), *The member that answered*
+  (`workbuddy/glm-5.3-flash`) or *The vendor's own name*
+  (`glm-5.3-flash-202606`). A request can pick for itself with the header
+  `X-Magpie-Response-Model: asked`, `member` or `vendor`.
 
 Anything with a base-URL setting can use it:
 
@@ -3977,6 +4037,31 @@ only with a gateway key. A key held to a budget, to some models or to some
 accounts is told its own calls alone: `/v1/magpie/usage` refuses it with a
 403, and `/v1/magpie/usage/requests` keeps only its rows, filter lists and
 share of the split by key.
+
+A key can let the magpie on another computer show this one's usage (#6211):
+**This computer's usage** in the key's menu, under **Advanced**, or
+`magpie gateway-key usage <id> on` (`off` again, or no argument to see
+which). It is off until its owner turns it on, and a sync or a restore never
+does. A read-only or short-lived key, the sharing key and the Magpie Browser
+extension's can't have it. The computer that has this magpie as a **Remote magpie** with that key then
+lists it in **Usage** › **Requests** among the computers, with its requests
+in the totals, and reads them only while that page is open; when this
+computer is off, the last ones read stay, with the time they are from. A
+request the other computer sent through this one is in both logs and counts
+once, as the other computer's.
+
+What it reads is `GET /v1/magpie/usage/days?from=&to=` (`YYYY-MM-DD`; the
+last 31 days with neither, 90 days back at most): this computer's id and
+name, and by day each request's time, agent, provider, model, kind,
+reasoning level, service tier, tokens, durations, status, retries and cost.
+Never the conversation, a folder or repository, a session, an account, a
+key's name, a provider's address or an error's text: an app this magpie
+knows only by its key's name is `other`, and a provider named by its
+address is `Custom provider`. Requests that reached this computer through
+another magpie aren't among them. Any other key is
+answered 403 with `"code": "gateway_key_no_usage"`, and a web page is always
+refused. The same permission adds to `GET /v1/magpie/plan` why and until
+when a group member's accounts sit out.
 
 To keep a ledger of your own from those requests (rdsaltbo on X, #6060),
 read them as changes: `GET /v1/magpie/usage/requests?cursor=start&limit=500`
@@ -4765,14 +4850,17 @@ make release-linux    # dist/: the Linux app for this machine's arch
 The release targets and `make app` pack the UI's files into one zip first
 (`make assets-pack`, `build/assetpack`; embedded by `-tags packedassets`),
 which takes about 6 MB off each binary. Each file's SHA-256 goes in as its
-entry's comment, so a page load names its scripts without unpacking them.
-`make assets-pack` also writes the page's scripts in ASCII (`internal/jsascii`:
-WebKit keeps a script with one character past Latin-1 at two bytes a character
-for as long as a window is open). `build/datapack` gzips the JSON snapshots the
-library's market and Codex's catalog ship with, about 0.9 MB more. The chat
-page's zip goes in with its text as Zstandard and without the KaTeX .woff and
-.ttf fonts no browser loads beside their .woff2 (`build/chatpack`), about 0.6
-MB more. `make build`, `make cli` and the tests embed the tree as it is.
+entry's comment, so a page load names its scripts without unpacking them. `make
+assets-pack` also writes the page's scripts without their comments and
+indentation, every statement on its own line still (`internal/jsslim`, which
+reads what it wrote again and stops the build when it isn't the same script),
+and in ASCII (`internal/jsascii`: WebKit keeps a script with one character past
+Latin-1 at two bytes a character for as long as a window is open).
+`build/datapack` gzips the JSON snapshots the library's market and Codex's
+catalog ship with, about 0.9 MB more. The chat page's zip goes in with its text
+as Zstandard and without the KaTeX .woff and .ttf fonts no browser loads beside
+their .woff2 (`build/chatpack`), about 0.6 MB more. `make build`, `make cli`
+and the tests embed the tree as it is.
 
 Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` for the app build
 (the Makefile adds the `gtk3` tag; with plain `go build`, pass `-tags gtk3`);
