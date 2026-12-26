@@ -786,6 +786,12 @@ is shown as "Needs your action" with the plugin's message (`action_required`,
 #9960); it isn't counted as checked in or failed, and *Check in now* asks
 again once you have done it. See [provider-plugins.md](subsystems/provider-plugins.md#a-plugins-daily-check-in).
 
+When a daily check-in magpie makes by itself keeps failing (three answers in
+a row, about an hour), or can only be finished by you, the app shows a
+notification, once until that account's check-in works again. It goes to
+your alert channels too. Turn it off with **Settings → Usage → Failed
+check-in alert** (`checkinAlertOff` in `settings.json`).
+
 A plugin can also declare its own switches for its provider (`auth.options`).
 They are listed under **Plugin options** in the provider's editor, an Off/On
 each with the plugin's own words (in the window's language when the
@@ -2855,8 +2861,9 @@ each of these groups ordered by the share used.
   into its week with 100 hours to go (0.6 per hour) but 12% left of its 5
   hours renewing in 4.5 hours goes by 12 / 7 / 4.5 = 0.38, after one 50%
   into its week with fresh 5 hours (0.5). A window of under an hour is a
-  rate cap and doesn't count here. An account with no week goes by its 5
-  hours. Credits in a
+  rate cap and doesn't count here. An account with no week (Claude
+  Enterprise) goes by its 5 hours, divided by the at most 5 hours until
+  they renew, so it almost always goes first. Credits in a
   window that expire before it renews (WorkBuddy's check-in credits) count
   as lost then: their share of the window, divided by the hours until they
   expire (at least 1), is the window's pace when it is the higher, so 70 of
@@ -6080,6 +6087,8 @@ The gateway and usage:
   Usage page's charts
 - `usage-alerts.json` — the usage alerts already shown, so a restart
   doesn't show them again
+- `checkin-alerts.json` — the failed check-ins already told of, so they
+  aren't told again
 - `client-shapes.json` — the headers the gateway last let through for each
   client, and the `client_metadata` of Codex's last Responses body, for a
   test asked as that client (from the CLI too)
@@ -6140,10 +6149,14 @@ and models to look after first, by magpie's own ids only:
   (`codex`, `copilot`), a community plugin's (`plugin:kiro`); a provider you
   added yourself is only `custom`, another plugin only `plugin`;
 - the models the connected agents are set to, as the provider's id and the
-  vendor's model id (`deepseek/deepseek-v4`); on a key's provider, a model
-  id that [models.dev](https://models.dev) doesn't list (a local model, a
-  fine-tune) is only `<provider>/other`; one on a provider of your own is
-  only `custom`, a routing group only `group`;
+  vendor's model id (`deepseek/deepseek-v4`). An id goes as it is only when
+  [models.dev](https://models.dev) lists that very id, for a key's provider
+  under that provider, or when a subscription's vendor listed it itself
+  (`vendorLists` and `pluginLists` in
+  [public_model.go](../internal/provider/public_model.go)); any other (a
+  local model, a fine-tune, an id typed by hand or changed) is only
+  `<provider>/other`. One on a provider of your own is only `custom`, a
+  routing group only `group`;
 - how many of each, and how many routing groups you have.
 - for each partner (a sponsor listed first in the add sheet, or in the
   Plugins page's Discover), by its id, how many times a day it was shown,

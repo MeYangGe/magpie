@@ -949,7 +949,10 @@ body.window .row .ic { width: 22px; height: 22px; }
    X, 11-30: 「设置中选项文本有的垂直居中，有的是歪的」;
    settings-name-centre.test.cjs). */
 :is(.row.stat, .row:has(> .who > .sub:not(:empty), > .who.with-models)) > :is(.ic, .pm-logo) { align-self: flex-start; }
-:is(.row.stat, .row:has(> .who > .sub:not(:empty), > .who.with-models)):has(> :is(.ic, .pm-logo, .ag-handle)) > .who { align-self: flex-start; }
+/* its two :has() side by side, never one on an :is() that holds the other:
+   WebKit then took 1.8 s to put a list of 5,000 rows on the page, any list,
+   and 0.4 s this way (has-in-has.test.cjs) */
+:is(.row.stat:has(> :is(.ic, .pm-logo, .ag-handle)), .row:has(> .who > .sub:not(:empty), > .who.with-models):has(> :is(.ic, .pm-logo, .ag-handle))) > .who { align-self: flex-start; }
 .row:not(.stat):has(> .who > .sub:not(:empty), > .who.with-models) > :is(.ic, .pm-logo) { margin-top: 4.75px; margin-bottom: -4.75px; }
 :is(.row.stat, .row:has(> .who > .sub:not(:empty), > .who.with-models)) > .ag-handle { align-self: flex-start; margin-top: calc(1.75px + var(--who-top, 0px)); }
 .empty-state { padding: 36px 20px; text-align: center; color: var(--muted); }
@@ -2387,6 +2390,9 @@ details.cx-part[open] > summary .cx-h { margin-bottom: 2px; }
 .led-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 8px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .led-pager[hidden] { display: none; }
 .led-pager .text { font-size: 12px; }
+.led-pager .led-at { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: inherit; font-variant-numeric: inherit; }
+.led-pager .led-at:hover, .led-pager .led-at.open { color: var(--fg); background: var(--pill); }
+.pop.proto-menu.sess-menu.led-pages { width: 180px; font-variant-numeric: tabular-nums; }
 
 /* ---- sessions, a segment of usage ------------------------------------------ */
 .sess-tools { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; flex: none; }
@@ -6341,6 +6347,7 @@ body.panel .modal { padding: 16px 12px; }
   body.web .segs .opt::after { content: ""; position: absolute; left: 0; right: 0; top: -8px; bottom: -8px; }
   body.web :is(.segs.regions, .connect .segs, .pm-bar .segs, .led-bar .segs, .gw-kinds-bar .segs, .ctx-contents-head .segs, .editor.importapps .approw .segs) { overflow-y: hidden; }
   body.web .text { padding: calc(8px + var(--trim, 0px)) 10px; }
+  body.web .mchips .mchips-rest { min-height: 0; padding: 0 9px; } /* a chip among chips, no taller than they are */
   body.web :is(.us-fold-all, .rt-fold-all, .rt-purpose-clear) { padding: 0; } /* a sign alone: the padding left 4px of it */
   body.web .usage-clear button.text { margin-left: -6px; } /* its words under the note's (Guanran928 on X) */
   body.web .copy { min-width: 44px; }

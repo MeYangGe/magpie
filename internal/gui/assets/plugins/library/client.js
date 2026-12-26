@@ -1273,7 +1273,57 @@ magpie.plugin("library", (ctx) => {
     if (verb === "update" || verb === "upgrade" || path === "all/sync") return t("Updating…");
     return t("Saving…");
   }
+  // what fetches something and installs it: one with warnings no list
+  // showed isn't installed until they were (library.UnseenError)
+  const INSTALLS = ["plugins/install", "skills/install", "skills/add-calls", "market/skill", "subagents/import"];
   async function change(path, body, done, settled, word) {
+    const ok = await makeChange(path, body, done, settled, word);
+    const held = ok && INSTALLS.includes(path) && lib.result?.warned;
+    if (!held?.length) return ok;
+    if (!await askInstall(held)) return false;
+    // what was seen before stays seen: the next answer has the others only
+    const seen = [body.seen, ...held.map((h) => h.seen)].filter(Boolean).join(",");
+    return change(path, { ...body, seen, job: undefined }, done, settled, word);
+  }
+
+  // The warnings of what an install fetched that nobody was shown (#11227):
+  // a plugin of the Claude market, one its marketplace keeps in another
+  // repository, a list left open till its download was gone. Asked over the
+  // sheet Install was pressed in, which stays as it is on Cancel.
+  async function askInstall(held) {
+    const k = await loadCheck();
+    if (!k) { status(t("Couldn't check it: {error}", { error: "skillcheck.js" }), "err", 6000); return false; }
+    const ask = el("dialog", "action-confirm lib-installask");
+    ask.setAttribute("aria-labelledby", "libInstallAsk");
+    const head = el("h2", "", held.length === 1 ? t("Install {name}?", { name: held[0].name }) : t("Install {n} with warnings?", { n: held.length }));
+    head.id = "libInstallAsk";
+    ask.append(head);
+    held.forEach((h, i) => {
+      const box = el("div", "lib-scanbox");
+      box.append(k.section(h.report, { title: held.length > 1 ? h.name : "", plain: i > 0 }));
+      ask.append(box);
+    });
+    const from = document.activeElement;
+    return new Promise((resolve) => {
+      const end = (yes) => {
+        ask.close();
+        ask.remove();
+        if (from?.isConnected) from.focus({ preventScroll: true });
+        resolve(yes);
+      };
+      const bar = el("div", "bar"), cancel = button(t("Cancel"), "", () => end(false));
+      bar.append(el("span", "grow"), cancel, button(t("Install"), "primary", () => end(true)));
+      ask.append(bar);
+      ask.addEventListener("cancel", (e) => { e.preventDefault(); end(false); });
+      // the sheet under it doesn't see its keys
+      ask.addEventListener("keydown", (e) => e.stopPropagation());
+      document.body.append(ask);
+      ask.showModal();
+      cancel.focus({ preventScroll: true });
+    });
+  }
+
+  async function makeChange(path, body, done, settled, word) {
     if (changing) return false;
     changing = true;
     const ev = window.event;
@@ -1291,8 +1341,8 @@ magpie.plugin("library", (ctx) => {
       take(v);
       status(""); // what it did, said next, or nothing for one that says nothing
       // one skill's or plugin's update refused for its new warnings: who
-      // asked for it shows them (confirmUpdate)
-      if (!["skills/update", "plugins/update", "plugins/upgrade"].includes(path) || !lib.result?.warned?.length) report(v.result, done, null, settled);
+      // asked for it shows them (confirmUpdate), as change does an install's
+      if (![...INSTALLS, "skills/update", "plugins/update", "plugins/upgrade"].includes(path) || !lib.result?.warned?.length) report(v.result, done, null, settled);
       ok = true;
       return true;
     } catch (e) {
@@ -3602,6 +3652,12 @@ magpie.plugin("library", (ctx) => {
   // with Show all; per tab, in memory only, cleared once it lists none
   const nativeOnly = {};
   const nativeKey = (p) => p.agent + " " + p.name;
+  // what the check found in one, in its own sheet: magpie doesn't take
+  // out what an agent installed, so it only says where
+  function openNativeCheck(key, name) {
+    const dirs = [...new Set((nativeView || []).filter((p) => nativeKey(p) === key).map((p) => p.dir).filter(Boolean))];
+    openFoundCheck(name, [{ key, path: dirs[0] }], "foundPlugins");
+  }
   function nativeSection(kind) {
     if (agentless()) return [];
     if (!nativeView) { if (!nativeLoading) loadNative(); return []; }
@@ -3609,6 +3665,9 @@ magpie.plugin("library", (ctx) => {
     if (nativeOnly[kind] && !nativeView.some((p) => nativeKey(p) === nativeOnly[kind] && shown(p))) delete nativeOnly[kind];
     const only = nativeOnly[kind];
     const rows = [];
+    // a plugin's tag is on its first row, beside its name and not a
+    // part's: once, however many parts it has here
+    const firsts = [];
     for (const p of nativeView) {
       if (only && nativeKey(p) !== only) continue;
       for (const x of p.parts || []) {
@@ -3628,6 +3687,9 @@ magpie.plugin("library", (ctx) => {
         origin.append(bits);
         if (p.project) origin.append(pathLink(p.project));
         origin.title = p.source || "";
+        const key = nativeKey(p), first = !firsts.includes(key);
+        firsts.push(first ? key : "");
+        if (first) withCheck((c) => c.foundPlugins.rowTag(key, nativeView, origin, () => openNativeCheck(key, p.name)));
         who.append(origin);
         row.append(glyph(GLYPH[{ mcp: "web", hook: "cmd", subagent: "subagent" }[kind] || "skill"]), who);
         if (p.enabled === false) row.append(tag(t("Off in {agent}", { agent: p.agentName }), "warn", t("{agent}'s own settings turn this plugin off", { agent: p.agentName })));
@@ -3660,9 +3722,13 @@ magpie.plugin("library", (ctx) => {
         button(t("Show all"), "lib-bundleall", () => { delete nativeOnly[kind]; render(); }));
       box.append(bar);
     }
+    const scanHint = el("div", "lib-scanlisthint-wrap");
+    scanHint.hidden = true;
+    box.append(scanHint);
+    withCheck((c) => c.foundPlugins.listHint(nativeView, scanHint, firsts));
     // folded like a long "In your agents" list; one plugin's own, picked
     // from a row, is shown whole
-    box.append(foldedFound("native-" + kind, rows, !!only));
+    box.append(foldedFound("native-" + kind, rows, !!only, firsts, "foundPlugins", nativeView));
     return [box];
   }
 
@@ -5008,7 +5074,10 @@ magpie.plugin("library", (ctx) => {
     // the render builds its body off the page and puts it in after this:
     // restored once it is in, before it is painted
     if (was) fits.push(() => { bar.scrollLeft = was; });
-    bar.addEventListener("scroll", () => { partsScroll[of] = bar.scrollLeft; }, { passive: true });
+    // a scroll is heard a frame late: by then a redraw may have put another
+    // bar in this one's place, and one off the page is at 0
+    const keep = () => { if (bar.isConnected) partsScroll[of] = bar.scrollLeft; };
+    bar.addEventListener("scroll", keep, { passive: true });
     requestAnimationFrame(() => {
       if (!bar.isConnected) return;
       if (was && bar.scrollLeft !== was) bar.scrollLeft = was;
@@ -5019,6 +5088,7 @@ magpie.plugin("library", (ctx) => {
       const b = bar.getBoundingClientRect(), r = on.getBoundingClientRect();
       if (r.right > b.right) bar.scrollLeft += r.right - b.right + 8;
       else if (r.left < b.left) bar.scrollLeft -= b.left - r.left + 8;
+      keep();
     });
     return part;
   }
@@ -7311,7 +7381,7 @@ magpie.plugin("library", (ctx) => {
     const row = el("div", "row lib-row lib-foundserver");
     const who = el("div", "who");
     const nm = el("div", "name mono", s.name);
-    withCheck((c) => c.foundServers.rowTag(s.name, lib, nm, () => openFoundCheck(s.name, [{ key: s.name, line: serverLine(s), remove: () => confirmRemoveFoundServer(f) }], true)));
+    withCheck((c) => c.foundServers.rowTag(s.name, lib, nm, () => openFoundCheck(s.name, [{ key: s.name, line: serverLine(s), remove: () => confirmRemoveFoundServer(f) }], "foundServers")));
     who.append(nm);
     const sub = el("div", "sub mono", serverLine(s));
     sub.title = serverLine(s);
@@ -12473,7 +12543,9 @@ magpie.plugin("library", (ctx) => {
       for (const c of installed) {
         const row = el("div", "row lib-row lib-projskill lib-projplugin lib-projclaude");
         const w = el("div", "who");
-        w.append(el("div", "name mono", c.id));
+        const nm = el("div", "name mono", c.id), key = "claude " + c.id;
+        w.append(nm);
+        if (nativeView) withCheck((x) => x.foundPlugins.rowTag(key, nativeView, nm, () => openNativeCheck(key, c.id)));
         // what it brings, as Claude Code's record of it declares (#7266):
         // read once the native list is in, and only listed, never written
         const n = claudeNativeParts(c.id);
@@ -14554,9 +14626,9 @@ magpie.plugin("library", (ctx) => {
   // there are, so it doesn't push everything under it a screen down
   const FOUND_SHOWN = 5;
   const foundOpen = new Set(); // "skills", "mcp": shown whole, for this session
-  // checks: each row's name in the skill check, for the fold to carry the
-  // tag of a row that warns under it (Hexguu on X)
-  function foldedFound(kind, rows, whole, checks) {
+  // checks: each row's name in the skill check (of's, read for key), for
+  // the fold to carry the tag of a row that warns under it (Hexguu on X)
+  function foldedFound(kind, rows, whole, checks, of = "found", key = lib) {
     const list = el("div", "list lib-list");
     // two or fewer hidden aren't worth a click
     const folds = !whole && rows.length > FOUND_SHOWN + 2;
@@ -14568,7 +14640,7 @@ magpie.plugin("library", (ctx) => {
     const chev = el("span", "chev");
     chev.append(svg(CHEV, 10, 1.8));
     more.append(el("span", "", open ? t("Show less") : t("Show {n} more", { n: rows.length - FOUND_SHOWN })), chev);
-    if (checks && !open) withCheck((c) => c.found.anyTag(checks.slice(FOUND_SHOWN), lib, more));
+    if (checks && !open) withCheck((c) => c[of].anyTag(checks.slice(FOUND_SHOWN), key, more));
     more.classList.toggle("open", open);
     more.setAttribute("aria-expanded", String(open));
     more.onclick = () => {
@@ -14602,24 +14674,26 @@ magpie.plugin("library", (ctx) => {
   // in. Each is { key: its name in the check, name: said when the sheet has
   // several, path: where it is, rel: its place under path, remove }. An
   // MCP server outside it is opened the same way: { key, line: what it
-  // runs or reaches, remove }, server set.
+  // runs or reaches, remove }, and so is a plugin an agent installed; of is
+  // which of the check's kinds they are.
   const foundCheck = (f) => ({ key: f.name, name: f.name, path: f.path, remove: () => confirmRemoveFoundSkill(f) });
-  function openFoundCheck(title, list, server) {
+  function openFoundCheck(title, list, of = "found") {
+    const server = of === "foundServers";
     const ed = el("div", "editor lib-editor lib-reader lib-foundcheck");
     const head = el("div", "ehead");
-    head.append(glyph(server ? GLYPH.cmd : GLYPH.skills), el("b", "", title));
+    head.append(glyph(server ? GLYPH.cmd : of === "foundPlugins" ? GLYPH.folder : GLYPH.skills), el("b", "", title));
     ed.append(head);
     const body = el("div", "lib-foundchecks");
     const many = list.length > 1;
     list.forEach((f, i) => {
       const src = el("div", "lib-src");
-      src.append(server ? el("span", "mono", f.line) : pathLink(f.path));
+      if (server) src.append(el("span", "mono", f.line)); else if (f.path) src.append(pathLink(f.path));
       if (f.rel) src.append(el("span", "mono", f.rel));
       const box = el("div", "lib-scanbox");
       if (!many) body.append(src);
       body.append(box);
       // of several, each is titled by its name, its place under that
-      withCheck((c) => (server ? c.foundServers : c.found).viewSection(f.key, box, { remove: f.remove, title: server ? t("Found in its settings and code") : many ? f.name : "", plain: i > 0 })
+      withCheck((c) => c[of].viewSection(f.key, box, { remove: f.remove, title: server ? t("Found in its settings and code") : many ? f.name : "", plain: i > 0 })
         .then(() => many && box.querySelector(".lib-scantitle")?.after(src)));
     });
     const bar = el("div", "bar");
