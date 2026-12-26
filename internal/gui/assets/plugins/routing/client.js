@@ -1069,6 +1069,35 @@ function routingPage(part) {
   // who names one in a sentence: a key by its provider too, as its name
   // or mask alone can't say which provider it is (#6982)
   const who = (w) => w.kind === "key" ? where(w) : whoOnly(w);
+  // one held at what the user lets it spend, a provider's budget (#1410)
+  // or a key's spend cap, comes as capped 100 too, with figures of its
+  // own: it says those, in the currency they were typed in, never a usage
+  // window's cap nobody set (a spent budget read "held at its 100% usage
+  // cap")
+  const spendHeld = (w) => w.capped > 0 && (w.budgetTokens > 0 || w.spendCap > 0);
+  // spendSums: what is spent, held by requests under way, and the most
+  const spendSums = (w) => {
+    if (w.budgetTokens > 0) {
+      const n = (v) => tokens(v || 0).replace(/\.0(?=\D)/, "");
+      return { spent: n(w.tokensUsed), flight: w.tokensFlight > 0 ? n(w.tokensFlight) : "", cap: t("{n} tokens", { n: n(w.budgetTokens) }) };
+    }
+    const cny = w.spendCur === "cny" && w.spendRate > 0;
+    const money = (v) => (cny ? "¥" : "$") + (v || 0).toFixed(2), own = (v) => money((v || 0) * (cny ? w.spendRate : 1));
+    return { spent: own(w.spent), flight: w.spendFlight > 0 ? own(w.spendFlight) : "", cap: money(cny ? w.spendAmount : w.spendCap) };
+  };
+  const spendUsed = (w) => t({ week: "{spent} of {cap} this week", month: "{spent} of {cap} this month", total: "{spent} of {cap} in all" }[w.spendPeriod] || "{spent} of {cap} today", spendSums(w));
+  const spendWord = (w) => w.spendUnread ? t("usage not known") : t(w.budget ? "budget used up" : "spend cap used up");
+  // spendWhy is the whole of it, with when it goes on: a cap in all has no
+  // renewal, so only raising it does
+  const spendWhy = (x) => {
+    if (x.spendUnread) return t("{who} is left out: {why}.", { who: who(x), why: t(x.budget ? "magpie's usage can't be read right now, so the provider is held rather than spend past its budget" : "magpie's usage can't be read right now, so the key is held rather than spend past its cap") });
+    const { flight } = spendSums(x), back = known0(x.capBack) ? at(x.capBack) - now() : 0;
+    return [
+      t(x.budget ? "{who} is left out: its provider's budget is used up ({used})." : "{who} is left out: the spend cap set on it is reached ({used}).", { who: who(x), used: spendUsed(x) }),
+      flight && t("Requests under way hold {n} more.", { n: flight }),
+      back > 0 ? t("It is back in {d}, or once you raise it under Providers.", { d: dur(back) }) : x.capBack ? "" : t("It is back once you raise it under Providers."),
+    ].filter(Boolean).join(" ");
+  };
   // why one is left out: an account's plan lacks the model; a key's list
   // from its vendor does — relays list each key its own group's models
   // or the user set the account or key to serve other models only (#474)
@@ -1077,7 +1106,7 @@ function routingPage(part) {
   // has left can't be read (Unread), it says that is unknown, never that
   // it is at its cap (chen on Discord: a Raccoon account whose sign-in
   // its vendor refused read "held at its 90% usage cap")
-  const unlistedWord = (w) => w.refused ? t("refused this conversation earlier") : w.heldOwn ? t("another account is named for this model in {group}", { group: w.heldBy }) : w.heldBy ? t("not an account {group} may use", { group: w.heldBy }) : w.held ? t("not an account the gateway key may use") : (w.capped || w.noCredits) && signedOut(w) ? t("Sign-in required") : w.noCredits ? t(w.wallet ? "held: its allowance used up, not let spend its wallet balance" : "held: its allowance used up, set not to spend credits") : w.capped && w.unread && !cardOf(w) ? (cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet")) : w.capPace ? t("held: ahead of its pace") : w.capped ? t("held at its {cap}% usage cap", { cap: w.capped }) : w.standIn ? t("set never to be another model's fallback") : w.barred ? t("set to serve other models, not {model}", { model: w.model }) : w.kind === "key" ? t("{name}'s list for this key has no {model}", { name: w.name, model: w.model }) : t("its plan doesn't list {model}", { model: w.model });
+  const unlistedWord = (w) => w.refused ? t("refused this conversation earlier") : w.heldOwn ? t("another account is named for this model in {group}", { group: w.heldBy }) : w.heldBy ? t("not an account {group} may use", { group: w.heldBy }) : w.held ? t("not an account the gateway key may use") : (w.capped || w.noCredits) && signedOut(w) ? t("Sign-in required") : spendHeld(w) ? spendWord(w) + (w.spendUnread ? "" : " · " + spendUsed(w)) : w.noCredits ? t(w.wallet ? "held: its allowance used up, not let spend its wallet balance" : "held: its allowance used up, set not to spend credits") : w.capped && w.unread && !cardOf(w) ? (cardError(w) ? t("Allowance unavailable — hover for why") : t("what's left not known yet")) : w.capPace ? t("held: ahead of its pace") : w.capped ? t("held at its {cap}% usage cap", { cap: w.capped }) : w.standIn ? t("set never to be another model's fallback") : w.barred ? t("set to serve other models, not {model}", { model: w.model }) : w.kind === "key" ? t("{name}'s list for this key has no {model}", { name: w.name, model: w.model }) : t("its plan doesn't list {model}", { model: w.model });
   // noURLWord: its keys are all set to a protocol its provider has no URL
   // for, so it went out on the URLs it has (#1702)
   const noURLWord = (w) => t("key set to {api} only, no {api} URL · sent on the others", { api: API[w.noURL] || w.noURL });
@@ -1526,6 +1555,8 @@ function routingPage(part) {
     ? t("{who} is left out: this request is longer than its {n} context window, so it would only refuse it. It's asked only once every one with room is out of its allowance.", { who: who(x), n: ctxShort(x.window) })
     : (x.capped || x.noCredits) && signedOut(x)
     ? t("{who} is left out: it is signed out, so what it has left can't be read. Choose Sign in again on this account under Providers.", { who: who(x) })
+    : spendHeld(x)
+    ? spendWhy(x)
     : x.noCredits && x.wallet
     ? t("{who} is left out: a usage window is used up, and the account isn't let spend its wallet balance past the plan, so it counts as used up until that window renews.", { who: who(x) })
     : x.noCredits
@@ -4753,7 +4784,8 @@ function routingPage(part) {
       // window its words say, v but where routing held it back by its own
       leadTo(row.nameEl, w, true);
       leadTo(row.provEl, w, !!row.provEl.textContent);
-      const v = planSeat(w);
+      const weighed = at(r.time), v = planSeat(w, weighed), heldBy = heldSeat(w, weighed);
+      const tier = tiered(w) ? heldBy.tier : "fine";
       let f = v;
       // its account's card, the windows of the model it was weighed for
       const card = day ? null : seatCard(w);
@@ -4828,13 +4860,13 @@ function routingPage(part) {
       // row names that one ("5h 2% left · all but used up"), as a resting
       // row says its own in red
       else if (w.known) {
-        if ((w.creditsLast && !r.order[0]?.creditsLast) || (tiered(w) && group(w) !== "fine")) f = w;
+        if ((w.creditsLast && !r.order[0]?.creditsLast) || tier !== "fine") f = heldBy.seat;
         figure = f;
         const soon = usedRenews(f);
         s = w.creditsLast && !r.order[0]?.creditsLast ? rowQuota(f, "{n} used · on credits · after the others", "{n} left · on credits · after the others")
-          : tiered(w) && group(w) === "spent" && w.credits ? rowQuota(f, "{n} used · on credits", "{n} left · on credits")
-          : tiered(w) && group(w) === "spent" ? rowQuota(f, "{n} used · all but used up", "{n} left · all but used up")
-          : tiered(w) && group(w) === "low" ? rowQuota(f, "{n} used · kept for last", "{n} left · kept for last")
+          : tier === "spent" && w.credits ? rowQuota(f, "{n} used · on credits", "{n} left · on credits")
+          : tier === "spent" ? rowQuota(f, "{n} used · all but used up", "{n} left · all but used up")
+          : tier === "low" ? rowQuota(f, "{n} used · kept for last", "{n} left · kept for last")
           : (b = behindWhy(r, w)) === "kept" ? rowQuota(f, "{n} used · conversation kept on another", "{n} left · conversation kept on another")
           : b === "sooner" && soon ? rowQuota(f, "{n} used · renews in {d} · one renewing sooner goes first", "{n} left · renews in {d} · one renewing sooner goes first", { d: dur(soon - n) })
           : b === "expires" && soon ? rowQuota(f, "{n} used · renews in {d} · one whose credits expire sooner goes first", "{n} left · renews in {d} · one whose credits expire sooner goes first", { d: dur(soon - n) })
@@ -4947,7 +4979,7 @@ function routingPage(part) {
       // the dot stops pulsing, as it has not failed
       const quiet = flying && (active || r).id === cur.id && !cur.done && cur.contentAt && Date.now() - cur.contentAt >= liveQuietMs;
       row.li.classList.toggle("quiet", !!quiet);
-      row.li.classList.toggle("low", !!(tiered(w) && w.known && group(w) !== "fine"));
+      row.li.classList.toggle("low", !!(w.known && tier !== "fine"));
       row.li.classList.toggle("rest", !!resting || gave.has(id));
       row.li.classList.toggle("left", !!w.unlisted || !!w.window);
       // in the colour of the agent whose request is on it: the one it
@@ -7172,14 +7204,41 @@ function routingPage(part) {
   // (planWindow) of what the Usage page read for the account or key that
   // stops it, in place of the fullest one routing weighed it by, so the row's
   // words name the window its bar is. w itself on a kept day, with no card
-  // or when the two are one window; routing's tiers and order still go by w
-  function planSeat(w) {
+  // or when the two are one window and the card is no newer than the
+  // request that weighed w (since): a card read after it, as Refresh on the
+  // Usage page or beside the account reads one, has the newer figure of
+  // that window too (噜噜噜~ on Discord: the row said the week's 95% until
+  // the next request, the account's card 0%). Routing's order goes by w
+  function planSeat(w, since = Infinity) {
     const q = day || w.free || w.balance != null ? null : seatCard(w);
     const ws = q ? familyWindows(stopping(q).windows) || [] : [];
     const x = barWindow(ws);
-    if (!x || (w.known && x.name === (w.usedWindow || (ws.length === 1 ? x.name : "")))) return w;
+    if (!x || (!readSince(q, since) && w.known && x.name === (w.usedWindow || (ws.length === 1 ? x.name : "")))) return w;
+    return windowSeat(w, q, x);
+  }
+  // windowSeat: w with the figure of x, a window of its card q, named when
+  // the card has more than one or the request's own words named it
+  function windowSeat(w, q, x) {
     const count = x.limit > 0 ? { amount: x.amount, limit: x.limit, unit: x.unit } : { amount: undefined, limit: undefined, unit: undefined };
-    return { ...w, used: x.used, usedWindow: (familyWindows(q.windows) || []).length > 1 ? x.name : "", ...count, usedRenews: x.resetsAt || "", renews: [] };
+    return { ...w, used: x.used, usedWindow: (familyWindows(q.windows) || []).length > 1 || x.name === w.usedWindow ? x.name : "", ...count, usedRenews: x.resetsAt || "", renews: [] };
+  }
+  // readSince: the card q was read after since, a request's time. One that
+  // shows an older reading, as the last one failed (asOf), was not
+  function readSince(q, since) { return !!q && !q.asOf && !!q.readAt && at(q.readAt) > since; }
+  // heldSeat: w by its fullest window, the one routing weighed it by, for a
+  // row whose words are why it was held back, and the tier (group) that puts
+  // it in: both of its card when that was read since. A newer reading only
+  // takes a row out of a tier: one it would put in is for routing to say,
+  // at the next request
+  function heldSeat(w, since) {
+    const was = group(w), q = was === "fine" || !w.known || day || w.free || w.balance != null ? null : seatCard(w);
+    if (!readSince(q, since)) return { seat: w, tier: was };
+    const ws = (familyWindows(stopping(q).windows) || []).filter((x) => !x.unlimited && !quotaNoShare(x));
+    if (!ws.length) return { seat: w, tier: was };
+    const share = (y) => 100 * (1 - leftOf(y)), x = ws.reduce((a, b) => share(b) > share(a) ? b : a);
+    const weekLow = share(x) < 98 && !ws.some((y) => windowHours(y) < 24 && share(y) >= 90);
+    const by = group({ used: share(x), weekLow });
+    return { seat: windowSeat(w, q, x), tier: by === "spent" ? was : by };
   }
   // foldQuota: what a fold's accounts have left together, from the Usage
   // page's readings (mergeQuotas), as its strip of all of a provider's
@@ -9385,6 +9444,11 @@ function routingPage(part) {
   // what app.js asks before the reader leaves the page
   part.dirty = groupDirty;
   part.discard = () => { gEdit = null; renderGroups(); };
+  // inUse: a group refused removal, by the settings on it, each as its own
+  // row names it (provider.GroupInUse, #11568); any other error as it says
+  const inUse = (e) => e.why?.[0] !== "[" ? e.message : JSON.parse(e.why).map((g) =>
+    t("{name} is used by {places}: pick another model there first", { name: g.name,
+      places: g.places.map((p) => (p.agent ? p.agent + " " : "") + t(p.label)).join(t(", ")) })).join("\n");
   async function groupAction(action, body, ok, { keepEdit = false } = {}) {
     if (action === "delete" && !await confirmRemoval(groups?.groups.find((g) => g.id === body.id)?.name || body.id,
       "This routing group will no longer be available to agents.")) return;
@@ -9415,9 +9479,9 @@ function routingPage(part) {
         const rr = row.getBoundingClientRect(), vb = view.getBoundingClientRect();
         if (rr.bottom > vb.bottom || rr.top < vb.top) { readerScrolls(1000); row.scrollIntoView({ block: "nearest" }); }
       }
-      if (ok) status(ok, "ok");
+      if (ok) saidMoved(ok, groups.moved || []);
       load(); // the gateway's model list, the agents' pickers
-    } catch (e) { status(e.message, "err"); }
+    } catch (e) { status(inUse(e), "err"); }
   }
   // a member may be a model at an effort of its own, "provider/model:low" —
   // unless the whole is a model's own id (a :free, a :7b); see
@@ -11879,7 +11943,7 @@ function routingPage(part) {
     // signed out, it says so, as under Providers; held as what it has
     // left can't be read (Unread), that it isn't known, not at its cap
     if (signedOut(r)) return t("Sign-in required");
-    if (out) return r.capPace ? t("ahead of its pace") : r.capped && !r.unread || r.pastCap ? t("at its usage cap") : r.unread ? t("usage not known") : t("can't take it now");
+    if (out) return spendHeld(r) ? spendWord(r) : r.capPace ? t("ahead of its pace") : r.capped && !r.unread || r.pastCap ? t("at its usage cap") : r.unread ? t("usage not known") : t("can't take it now");
     const used = () => {
       // none is said too: it is what puts it first
       if (!r.known && r.calls != null) { const n = callsSay(r.calls); return t(!n ? "no requests lately" : n === 1 ? "1 request lately" : "{n} requests lately", { n }); }
@@ -13783,11 +13847,11 @@ function routingPage(part) {
         groups = groupsFrom(await api("groups/delete", { ids }));
         gSel = null;
         renderGroups();
-        status(ids.length === 1 ? t("{name} removed", { name: ids[0] }) : t("{n} groups removed", { n: ids.length }), "ok");
+        saidMoved(ids.length === 1 ? t("{name} removed", { name: ids[0] }) : t("{n} groups removed", { n: ids.length }), groups.moved || []);
         load(); // the gateway's model list, the agents' pickers
       } catch (e) {
         sync();
-        status(e.message, "err");
+        status(inUse(e), "err");
       }
     };
     bar.append(all, n, el("span", "grow"), rm, done);
