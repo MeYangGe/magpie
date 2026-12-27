@@ -1208,7 +1208,7 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if !ok {
 		if off, isOff := provider.SwitchedOff(f.Model); isOff && nameTold(r, f.Model) {
-			refuse(404, switchedOff(off, f.Model))
+			refuse(404, switchedOff(r, off, f.Model))
 			return
 		}
 		refuse(404, fmt.Sprintf("magpie knows no model %q to make videos with", f.Model))
@@ -1249,6 +1249,11 @@ func (s *Server) videosCreate(w http.ResponseWriter, r *http.Request) {
 			st, msg, back := pausedRefusal(f.Model, paused, withKey(r.Context()), ruleClock())
 			retryAfterOn(w, back)
 			refuse(st, msg)
+			return
+		}
+		var reserved []provider.RuleOnly
+		if ms, reserved = provider.RuleOnlyOut(g, ms, provider.NoRules); len(ms) == 0 && len(reserved) > 0 {
+			refuse(400, ruleOnlyError(f.Model, reserved)) // rules are for chats
 			return
 		}
 		var keeps map[string]bool
