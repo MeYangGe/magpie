@@ -675,7 +675,16 @@ deepseek-v4.1-flash), and Codex kept the first prompt as the name. A title
 turn keeps `set_thread_title` alone, the tool a Codex title hook offers
 (#4942), plain or in Lite's `functions` namespace; a call of it goes back
 to Codex as a normal turn's `function_call` item (`titleCallItems`), and a
-call of any other tool is no title. A try to a ChatGPT account, OpenAI's
+call of any other tool is no title. Offered no tools, some models write the
+call into their text (Qwen3.8 Flash's `<tool_call>…`, DeepSeek's
+`<｜DSML｜ calls>`, #11715): the text ends where such a line begins
+(`callOpens`, `beforeCall` in `textcalls.go`), in a title, a description and
+a summary, bare or inside the JSON, so a reply that is only a call gives
+Codex a finished reply with no message and the reason goes on the call
+(`replyCheck`; it isn't tried on another model). A commit message that
+opens with one is none; further down it is kept, as a body may quote a tag.
+Prose that begins with a tag ("<tool_call> tags leak") is kept too
+(`TestSideAnswersLeaveOutAWrittenCall`). A try to a ChatGPT account, OpenAI's
 API, a `codex=as-sent` relay or another magpie's codex model goes with the
 tools as Codex sent them (`sideToolsKept`, the places `liteKept` keeps
 Codex's shape), and a turn of the conversation itself is never changed
@@ -744,7 +753,11 @@ ChatGPT backend (`codexMemorySession`) and with magpie as Codex's provider
 record), cybercaius on Discord
 (`TestCodexSideCallsBeforeTheFirstTurnFollowTheSwitch`,
 `TestCodexMemoryOfASwitchedConversationFollowsTheSwitch`,
-`TestCodexMemoryStandInFollowsTheSwitch`). A call tied to a seen thread
+`TestCodexMemoryStandInFollowsTheSwitch`). `codexLeads` keeps the model
+Codex asked for: the `codex/` that routing puts on a bare name to go through
+the ChatGPT accounts, or on to their fallbacks, is no pick of the user's and
+isn't noted there (`rememberCodexTurn`,
+`TestCodexAppSideTurnsStayWithAnOwnModelSession`, #11670). A call tied to a seen thread
 and not started with a turn (a prediction, a known thread's title) takes
 that thread's last model at once. With magpie as Codex's provider (`/v1/responses`)
 the model in such a request is not the user's pick either: the Codex app
@@ -880,11 +893,18 @@ it from the provider, or the group's members, that the conversation the
 suggestions belong to is on (`codexSuggestionsBeside`, on both routes;
 JJasonsun, #11624). A conversation whose provider doesn't serve that model,
 or one not seen yet, changes nothing: a turn that reads the whole project
-isn't put on the conversation's own, bigger model unasked
+isn't put on the conversation's own, bigger model unasked. The stand-in
+for Codex's small model (`CodexSmallModel`, `provider.CodexSmallModel`,
+empty by default; #11705) comes before both fallbacks: with no provider of
+the conversation's serving the model a memory or suggestion call asks for
+by its bare name, `codexMemoryOn` puts it on that model or group
+(`codexSmallFor`, the `codex-small` move), and a stand-in that is disabled,
+unserved or not the key's leaves the call where it went without one, with a
+log line. A model or provider the user named still wins
 (`TestCodexSuggestionsMoved`, `TestCodexSuggestionsLeft`,
 `TestCodexSuggestionsStayOnTheConversationsProvider`,
 `TestCodexSideCallsOffChatGPTStayOnTheConversationsGroup`,
-`codex-suggestions.test.cjs`).
+`TestCodexSmallModelStandsIn`, `codex-suggestions.test.cjs`).
 
 ## Runtime path
 
@@ -909,7 +929,7 @@ isn't put on the conversation's own, bigger model unasked
    - A model its provider lists and the user left unticked in that provider's models gets a 403 too (`untickedOff`, `model unticked` in the usage row), unless the user set it for the request; see [Unticked models](#unticked-models).
    - Sealed tasks (#619) are checked here. A Codex subagent's task its lead's `spawn_agent` sealed goes only to a ChatGPT account, or back to the Responses provider that answered the lead (`leadProvider`, a relay of the ChatGPT backend such as Sub2API, #1109, or a plugin whose config hook says it seals, `PluginSeals`, #10456), relayed as it came even when web search is offered. A lead's turn carrying its subagent's sealed reply (`send_message`) goes back to the Responses provider that answered the lead's own conversation (`leadProvider` of the request's `conversationID`, #1237); otherwise it is refused before anyone is asked (`sealedReader`, `sealedTaskError`). A sealed message (`Message Type: MESSAGE`, not a task) that nobody asked can open is left out instead, an `input_text` note naming its sender in its place (`withoutSealedMessages`, #1613): a lead on a chat provider whose subagent is on one of Codex's own models goes on, as the subagent's final result still reaches it as text. Only a sealed task (`NEW_TASK`, or an item with neither header) is refused. Who answered is first what affinity remembers; when affinity has let it go (30 days since, a restart past the 4096 conversations `affinity.json` keeps, or the lead's last reply broken off, `unanswered`), the usage log's answers to the lead's thread and the request's own conversation in the last 30 days count too (`loggedAnswers`, #1367), and `leadFirst` reads the lead's key or account from them. A refused or failed call and a title answer nothing, and Codex's own sign-in is told of as the ChatGPT backend. The refusal names who sealed the task when it is known, and says how to go on with it. It also says what is sealed (`sealedTaskItself`, #1855): the task itself, `spawn_agent`'s `message`, which the backend returns sealed (`encrypted_function_args`) and Codex hands the subagent as it came, so `fork_turns="none"`, which only leaves the lead's turns out, doesn't help; nothing in it can be left out for the subagent to go on.
    - A model set for Codex's subagents (`settings.CodexSubagentModel`, the Agents page's Codex "subagent model", willz on Discord) is put on a Codex subagent's request (`x-openai-subagent` read as `kind:collab_spawn`) before this check, whatever model its lead's `spawn_agent` asked for (`codexSubagentPick` in [`codex_subagent.go`](../../internal/gateway/codex_subagent.go)): in `codexBackend` for one of Codex's own bare models, which then goes through `serveAgent`, and in `serve` for any other. Any model magpie serves can be set (`provider.SetCodexSubagentModel`, #1633): a task handed as text (a lead magpie served on a chat provider, or multi-agent V1) is read by any model. With "Codex subagents on any model" (`settings.CodexAgentsV1`) Codex's catalog says V1 for the ChatGPT account's models, the groups one is in, and every model a provider of no sign-in on the Responses API serves (`catalog.Model.Seals`, `provider.CodexSeals`, `provider.CodexMaySeal`): a relay of the ChatGPT backend seals a V2 lead's tasks as the backend does, and its own Codex-shaped entries say V2 (brethhbbm on X, relay/gpt-6-astra). OpenCode Go (its preset, or a key at its gateway) is left out (#7965): it speaks Responses for open models and hands `spawn_agent`'s arguments as plain text, so it neither costs a group Ultra nor reads a sealed task (`canSeal`, `sealedReader`). Other vendors' own Responses endpoints (DeepSeek, xAI, Zhipu and the like) still count. A request carrying a task the ChatGPT backend sealed (`sealedTaskIn`: a sealed agent message that isn't a `MESSAGE`, which `withoutSealedMessages` leaves out) is put only on a ChatGPT account's model; set to another, the subagent stays on the model asked for, which the sealed gate below handles as with nothing set. When magpie doesn't serve the model set now, or a gateway key held to some models may not use it, the subagent goes on the model asked for too. The route trace keeps both models and the reason it stayed (`Route.Subagent`), and the Routing page's `kindWhy` says it. Set to `lead` (`provider.CodexSubagentLead`, "Same as the lead"), the model is the one the lead's own turns last went on (`codexLeads.lookup`: the parent thread's, else the session's, else the gateway key's last turn), with `SubagentPick.Lead`; `codexBackend` then picks for any model asked, a magpie model too, and a lead on one of Codex's own models takes the subagent to the ChatGPT sign-in on it (in `serve` such a lead leaves the request as asked). With no lead turn seen, the request goes as asked. The lead's turns, titles and every other kind are never moved.
-   - With no model set for them in Codex's config (`[memories] extract_model`/`consolidation_model`, read by `agent.CodexSideSet`; a config it can't read counts as set), a Codex memory call on one of Codex's own bare models, made in a conversation whose own turns go on one of magpie's models, follows that model instead of going to the ChatGPT sign-in (`codexFollowTo` in [`codex_follow.go`](../../internal/gateway/codex_follow.go), cybercaius on Discord). The model is the parent thread's last own turn (`x-codex-parent-thread-id` or the turn metadata's parent), else its own thread's, else the last one by the gateway key (`codexLeads`, at most 512 threads), else, before any turn has come through magpie (Codex consolidates its memories as it starts), Codex's config `model` when it is one of magpie's (`servedSession`, `TestCodexMemoriesBeforeAnyTurnFollowTheConfig`). A memory call is read after the turn it was started with (`codexMemorySession`, above). When that model's provider serves the model Codex asked for too (`provider.ServesModel`), the call goes on the model asked for from that provider instead, with no move said (`codexMemoryOn`; Ben_hard on Discord: a ChatGPT account's GPT-6.3 Astra took every gpt-6-luna extraction, over $0.5 a call); the same holds with magpie as Codex's provider (`codexMemoryStandIn`), where a bare id Codex asks by itself is judged as Codex wrote it, before it is taken for a group of that id (`namedByUser`): with a found group `auto/gpt-6.1-terra` of relays, a subscription conversation's memories went to the relays, and a relay conversation's to the subscription (JJasonsun, #11624, #11625). A conversation on a group has its members' providers for this, in the group's order, and one out of its allowance only when no other member serves the model (`lanesOf`). An id with a provider or a group in it, and a group the user keeps under the bare id, is the user's pick and stays (`TestCodexMemoryStaysOnTheSubscriptionItsConversationIsOn`, `TestCodexMemoryStaysOnTheRelaysItsConversationIsOn`, `TestCodexMemoryStaysWhereTheUserPutIt`). Only a provider without it, or that model switched off or held from the key, moves the call (#742, #4765). A move on this route is recorded as on /v1: `Route.Model` and the ledger's `Requested` keep the model asked for and `Route.Moved` says `codex-follow` (`withMemoryMoved`, `TestCodexMemoriesFollowTheSession`, `TestCodexMemoryStaysOnTheModelItsProviderServes`, `TestCodexMemoryOnV1StaysOnTheModelItsProviderServes`). A model magpie can't resolve now or one a gateway key may not use leaves the call as it came. A subagent never follows: Codex starts a spawn that names no model on its lead's (codex-rs `child_config.rs`), so a bare model in a subagent's request under a lead on magpie's was named (spawn_agent's `model`, `[agents] default_subagent_model` or a role's config), and with no model set for Codex's subagents in magpie it goes on that model (`TestCodexSubagentKeepsTheModelItWasNamed`, mengxiao on Discord); only `settings.CodexSubagentModel` moves it (`codexSubagentPick`). Codex's auto-review follows the session only when `settings.CodexAutoReview` is `session` (`settings.CodexAutoReviewSession`): `codexcat` then has each of magpie's entries name itself as `auto_review_model_override`, and Codex's own entries keep OpenAI's, since codex-auto-review is free on a paid ChatGPT sign-in (#1593). On a Free plan it isn't (cybercaius measured it on Discord), so with the setting unset and Codex's live sign-in on the `free` plan (`codexcat.AutoReviewModel`, the plan from `provider.CodexSignInPlan`), it counts as `session` (`TestCodexAutoReviewOnAFreePlan`).
+   - With no model set for them in Codex's config (`[memories] extract_model`/`consolidation_model`, read by `agent.CodexSideSet`; a config it can't read counts as set), a Codex memory call on one of Codex's own bare models, made in a conversation whose own turns go on one of magpie's models, follows that model instead of going to the ChatGPT sign-in (`codexFollowTo` in [`codex_follow.go`](../../internal/gateway/codex_follow.go), cybercaius on Discord). The model is the parent thread's last own turn (`x-codex-parent-thread-id` or the turn metadata's parent), else its own thread's, else the last one by the gateway key (`codexLeads`, at most 512 threads), else, before any turn has come through magpie (Codex consolidates its memories as it starts), Codex's config `model` when it is one of magpie's (`servedSession`, `TestCodexMemoriesBeforeAnyTurnFollowTheConfig`; with magpie as Codex's provider, on `/v1/responses`, read through `StandIn` and only for a Codex on this computer: `codexMemoryLead`, `TestCodexMemoryBeforeAnyTurnFollowsTheConfig`, #11624). A memory call is read after the turn it was started with (`codexMemorySession`, above). When that model's provider serves the model Codex asked for too (`provider.ServesModel`), the call goes on the model asked for from that provider instead, with no move said (`codexMemoryOn`; Ben_hard on Discord: a ChatGPT account's GPT-6.3 Astra took every gpt-6-luna extraction, over $0.5 a call); the same holds with magpie as Codex's provider (`codexMemoryStandIn`), where a bare id Codex asks by itself is judged as Codex wrote it, before it is taken for a group of that id (`namedByUser`): with a found group `auto/gpt-6.1-terra` of relays, a subscription conversation's memories went to the relays, and a relay conversation's to the subscription (JJasonsun, #11624, #11625). A conversation on a group has its members' providers for this, in the group's order, and one out of its allowance only when no other member serves the model (`lanesOf`). An id with a provider or a group in it, and a group the user keeps under the bare id, is the user's pick and stays (`TestCodexMemoryStaysOnTheSubscriptionItsConversationIsOn`, `TestCodexMemoryStaysOnTheRelaysItsConversationIsOn`, `TestCodexMemoryStaysWhereTheUserPutIt`). Only a provider without it, or that model switched off or held from the key, moves the call (#742, #4765). A move on this route is recorded as on /v1: `Route.Model` and the ledger's `Requested` keep the model asked for and `Route.Moved` says `codex-follow` (`withMemoryMoved`, `TestCodexMemoriesFollowTheSession`, `TestCodexMemoryStaysOnTheModelItsProviderServes`, `TestCodexMemoryOnV1StaysOnTheModelItsProviderServes`). A model magpie can't resolve now or one a gateway key may not use leaves the call as it came. A subagent never follows: Codex starts a spawn that names no model on its lead's (codex-rs `child_config.rs`), so a bare model in a subagent's request under a lead on magpie's was named (spawn_agent's `model`, `[agents] default_subagent_model` or a role's config), and with no model set for Codex's subagents in magpie it goes on that model (`TestCodexSubagentKeepsTheModelItWasNamed`, mengxiao on Discord); only `settings.CodexSubagentModel` moves it (`codexSubagentPick`). Codex's auto-review follows the session only when `settings.CodexAutoReview` is `session` (`settings.CodexAutoReviewSession`): `codexcat` then has each of magpie's entries name itself as `auto_review_model_override`, and Codex's own entries keep OpenAI's, since codex-auto-review is free on a paid ChatGPT sign-in (#1593). On a Free plan it isn't (cybercaius measured it on Discord), so with the setting unset and Codex's live sign-in on the `free` plan (`codexcat.AutoReviewModel`, the plan from `provider.CodexSignInPlan`), it counts as `session` (`TestCodexAutoReviewOnAFreePlan`).
    - A model set for Claude Desktop's subagents (`settings.DesktopSubagentModel`, the Agents page's Claude Desktop "subagent model") is put on a subagent's turn in Desktop's Code tab or Cowork after `desktopTurn`, the tiers and the groups, whatever model its lead or its tier asked for (`desktopSubagentPick` in [`desktop_subagent.go`](../../internal/gateway/desktop_subagent.go)). Desktop runs its Claude Code with `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, under which Claude Code ignores the `CLAUDE_CODE_SUBAGENT_MODEL` magpie writes into its settings (see [agent wiring](agent-wiring.md)). A subagent's request is one with `x-claude-code-agent-id` (`subagentOf`) from `claude-desktop`, and only one that offers tools is its turn: Claude Code's tool-less helper calls and WebSearch subrequests taken by a served haiku pick are left to their own routing, and so do the lead's turns, terminal Claude Code's and every other agent's. The model set must be served by its exact id (`provider.DesktopSubagentUnserved`: `Resolve` takes any model name under a provider that is on), enabled, and allowed to a gateway key held to some models (`groupAllowed` for a group); otherwise the subagent goes on the model asked for and the route trace says why (`Route.Subagent`, said on the Routing page by `subagentWhy`, its `Kind` staying empty). `Route.Model` and the ledger's `Requested` keep the model the subagent asked for. `count_tokens` counts on the model set the same way (`countTokens`). The setting is read on each request, so a change needs no restart of Desktop, and a provider renamed since it was set is read by its new id (`RenamedRef`). A Desktop on another computer that reaches magpie with a named gateway key is read as Claude Code (`agentOf`), so none of Desktop's routing, this included, applies to it. A subagent's turn, moved or not, is never kept as the session's model in `claude-desktop.model` (`desktopTurn`'s `bySubagent`): a subagent on the opus tier's model took the session's place until the lead's next turn, and Desktop's titles asked for meanwhile went to it.
    - A model set for Antigravity CLI's subagents (`settings.AgySubagentModel`, the Agents page's Antigravity CLI "subagent model", songlairui on X) is put on an agy Gemini request that names a bare `gemini-…` model, with no `/` (`agySubagentPick` in [`agy_subagent.go`](../../internal/gateway/agy_subagent.go)): on magpie's launch agy's subagents and swarm workers ask only for its own Gemini models (see [agent wiring](agent-wiring.md)), which were a 404 unless a provider of the user's served that name. The lead's own turns on a custom model name its `provider/model` and are left alone; one the user put on a built-in Gemini through agy's `/model` is moved too, since its request can't be told from a subagent's (the headers are the same). The thinkingLevel agy asked goes with it (`agyLevelAsked`), so the row's effort applies only when none was asked. The model set must be served (`provider.Unserved`), enabled, and allowed to a gateway key held to some models; otherwise the request goes on the model asked for and the route trace says why (`Route.Subagent`, `subagentWhy`). `Route.Model` keeps the name agy asked for. The setting is read on each request, and a provider renamed since is read by its new id (`RenamedRef`). Every other agent's `gemini-…` request goes as it asks.
    - A model set for Claude Code's subagents (`env.CLAUDE_CODE_SUBAGENT_MODEL` in a settings file routed through this gateway, read on each such turn by `agent.ClaudeSubagent`: `~/.claude/settings.json`, the `claude-magpie` launch file, then on Windows a WSL distro's) is put on the tool turns of its built-in Explore and Plan, which declare `model: "inherit"` and so ask for the lead's model whatever is set (#7176; `claudeSubagentPick` in [`claude_subagent.go`](../../internal/gateway/claude_subagent.go)). Such a turn is one from `claude` with `x-claude-code-agent-id` that offers tools and whose system prompt carries Explore's or Plan's opening, as Claude Code 2.1.327 sent them (`testdata/claude_subagents`). general-purpose already asks for the model set, and a custom agent's own `model:` line is kept, so neither is touched; a model the lead's Agent call names for Explore or Plan is moved too, since the request doesn't tell it from the lead's. The set effort (`<model>:<level>`) goes with it, the lead's effort not. A model set that isn't served, is disabled or that the gateway key may not use keeps the turn on the model asked, and the trace says why, as Desktop's pick does (`Route.Subagent`, `subagentWhy`); `Route.Model`, the ledger's `Requested` and `count_tokens` follow it the same way. A lead's turn costs a header read; a subagent's other than these reads no settings. A named gateway key with Claude Code's User-Agent reads as `claude-cli`, not `claude`, so its client's settings, not on this computer, aren't asked.
@@ -3480,6 +3500,49 @@ one is refused locally. The pages send neither, so `servingEach` and
 `audioServes` don't offer the two for reading aloud (`needsVoiceMade`,
 `TestXiaomiMiMoMadeVoicesNotOffered`), while `/v1/models?kind=speech`
 lists them.
+
+DeepSeek's own speech APIs ([the ASR and TTS pages](https://api-docs.deepseek.com),
+read 12-28, #6589) are at two addresses that name no model, so magpie
+gives each an id: `deepseek-transcribe` and `deepseek-tts`
+([`audio_models.go`](../../internal/provider/audio_models.go)), which
+`catalog.ServesOf` classes by its rules for any vendor's. `PlanTranscribers` and
+`PlanSpeakers` have them for a provider asked at `api.deepseek.com` with a
+key (`DeepSeekOwnAudio`, by the host, so a custom provider there has them),
+and for no other: not a relay with DeepSeek's preset, a sign-in, a plugin,
+another magpie, or a provider whose model list is off. They are in no chat
+list and no group magpie makes. The requests are in
+[`speech_deepseek.go`](../../internal/gateway/speech_deepseek.go):
+
+- **Text to speech** (`speechRequest.deepSeekSpeech`): `POST
+  /v1/tools/tts` with `text`, `voice_id` (`deepSeekVoice`: `tide` for
+  OpenAI's male voices, `stella` for its others and for none, another
+  name as it is) and `format: "wav"`, sent with `Accept: */*` (`vendorAsk.accept`)
+  since the answer is audio. It is 24 kHz 16-bit mono PCM and nothing
+  else, so the answer is raw samples for `pcm` and a WAV under
+  `audio/wav` for the rest, as Gemini's is. A WAV made while it is sent
+  names no true length; magpie writes the header again. `speed` and
+  `instructions` have no field and are left out. An answer that isn't such
+  a WAV, or that is cut short, is a 502.
+- **Speech to text** (`audioForm.deepSeekTranscription`): `POST
+  /v1/tools/asr` with a form of `file` alone; `prompt` and `language` have
+  no field. DeepSeek takes a 16-bit PCM WAV or Ogg Opus, ≤8 MiB and ≤120
+  seconds. A WebM, which a browser's recorder makes for a page's
+  dictation, has its Opus packets put in an Ogg
+  ([`webm_opus.go`](../../internal/gateway/webm_opus.go), `oggFromWebM`):
+  nothing is encoded again. Any other file is a 400 that names what
+  DeepSeek takes (`deepSeekASRTakes`): magpie has no decoder, and adds
+  none. That is an MP4 too, the one format a WKWebView older than Safari
+  18.4 records. The text comes back as `json`, `text` or `verbose_json`
+  with the seconds in `usage` (`duration_ms`); `srt`, `vtt`,
+  `timestamp_granularities` and translations are 400s, since DeepSeek
+  gives no timings and makes no translation.
+
+A page's call voice names the sound by its `Content-Type`
+(`synthesizeCallTTS`), so a WAV isn't played as an MP3. DeepSeek's TTS
+websocket, OCR, search, fetch and files aren't served this way; the ones
+over HTTP are on the native route. `speech_deepseek_test.go`,
+`webm_opus_test.go`, `TestOtherVendorsAudioAsItWas` (what each other
+vendor is sent, byte for byte), `TestDeepSeekOwnAudio`.
 
 Volcengine Ark's Agent Plan (the `volcengine` preset's `agent` region)
 names its speech models the same way: `doubao-seed-tts-2.0` in
@@ -6294,6 +6357,10 @@ provider's Model settings, Makes › Video model; kept in sight), with
 a Providers › link to that page. The
 row is drawn by `videogen.js`, imported when Settings draws Image
 generation, so it weighs nothing on the core.
+Off (amuwall on X: only Image generation had it) is `"off"` there:
+`videomaker` gives none, `generate_video` and a `/v1/videos` that names no
+model say video generation is off, images go on, and a `/v1/videos` that
+names a model is still made (`TestVideoGenOff`).
 `TestVideoGenPicksAMarkedModel`, `TestVideoGenCheckedAndKept`,
 `TestVideoGenModelsListed`, `video-gen-pick.test.cjs`.
 
@@ -6344,6 +6411,36 @@ rows are drawn by `visionpref.js` (`renderSpeech`).
 `TestSpeechModelsListed`, `TestSpeechPicksChecked`,
 `speech-pick.test.cjs`.
 
+Automatic takes DeepSeek's own two last (`autoAudio.last`,
+`provider.DeepSeekSpeech`, the same at another magpie), and only when there
+is no other model of the kind: they came after people had set up another
+vendor's, and nobody's audio should start going to DeepSeek by itself.
+Two cases are on purpose:
+
+- A model of another vendor that has ended or is retired, and is still in
+  that vendor's list, keeps DeepSeek's out of Automatic
+  (`autoAudio.over`), and so does one the request at hand was just refused
+  by. Automatic then has no model, and the user picks DeepSeek's in the
+  row's list, which has it by its own name. The row, the call bar, Quick
+  check and the routes say to pick one (`audioLeft`, `Ending.Other`,
+  `speechEndedPick`, `autoNone`), not to add a provider.
+- Once that vendor's list was read and no longer has the model, there is no
+  other, and Automatic takes DeepSeek's, as for a user with a DeepSeek key
+  alone. A list that wasn't read isn't that: a fetch that failed or named
+  no model leaves the list read before it, and while a provider that is on
+  has none magpie can read (`Provider.ListUnread`: never fetched, lost, or
+  kept by an old version), what it serves is unknown and DeepSeek's stays
+  out (`othersUnread`). A relay that answers no model list at all counts as
+  that, so beside one DeepSeek's is picked by hand, once.
+
+A pick, or a request that names the model, is served whatever the rest is.
+`TestAutomaticNeverMovesToDeepSeek`,
+`TestAutomaticTakesARemotesDeepSeekLast`,
+`TestAnEndedModelLeavesDeepSeekToTheUser`,
+`TestARetiredAnswerDoesNotGoOnToDeepSeek`,
+`TestAnUnreadListIsNotGoneForDeepSeek`, `TestListUnread`,
+`TestSpeechRowsOfferDeepSeek`.
+
 ### Models a vendor ends
 
 OpenAI ends every model of `/v1/audio/speech` on 2027-01-06 and all but
@@ -6382,7 +6479,8 @@ that model, never a bare 404) and hasn't listed since.
   another while Automatic has one to give (`speechToTextAuto`,
   `textToSpeechAuto`, `imageGenAuto`), else to add a provider, as the call
   bar does (`endedSaid`). With OpenAI alone after 2027-01-06, the row,
-  Quick check and the routes say `speechEndedSaid`.
+  Quick check and the routes say `speechEndedSaid`; with DeepSeek's to
+  pick, `speechEndedPick`.
 
 `TestOpenAIEndsAreDays`, `TestARetiredModelComesBackWithTheList`,
 `TestEndsOn`, `model_end_test.go`, `TestSpeechRowsSayTheLastDay`,
